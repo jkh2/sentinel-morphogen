@@ -22,14 +22,14 @@ A real-time, hand-tracked, raymarched organism wrapped in a GPU particle swarm. 
 
 No camera? Mouse and touch work too: hover to stir, click (or touch) to pinch and grab, right-click or Shift-click for a fist. Leave it alone for a few seconds and a phantom hand keeps the organism alive.
 
-**Keys:** `Q` quality · `P` palette · `G` camera ghost · `F` fullscreen · `H` hide/show interface · `L` gesture legend
+**Keys:** `Q` quality · `S` shards / glow · `P` palette · `G` camera ghost · `F` fullscreen · `H` hide/show interface · `L` gesture legend
 
 ## How it works
 
 Everything is one `index.html`, no build step.
 
 - **Organism:** a signed-distance field sphere-traced every frame. Four orbiting lobes plus your hand blobs are blended with smooth unions; gyroid displacement gives it folded, tissue-like skin. Shading includes subsurface translucency from a thickness probe, thin-film iridescence, refraction, ambient occlusion and bioluminescent veins with travelling pulses.
-- **Particles:** 65k to 1M particles simulated on the GPU (float textures, ping-pong, multiple render targets). Curl-noise flow, cling-to-skin forces derived from the same distance field, and per-gesture force fields. They are depth-tested against the organism so they disappear behind it.
+- **Particles:** 65k to 1M particles simulated on the GPU (float textures, ping-pong, multiple render targets): curl-noise flow, cling-to-skin forces derived from the same distance field, and per-gesture force fields. They are drawn as tiny tumbling 3D triangles ("shards") whose flat faces catch the light and flash, or as soft glowing points (`S` switches), and depth-tested against the organism so they disappear behind it.
 - **Post:** hue-drifting feedback trails, physically styled mip-chain bloom, hand-driven screen-space lensing, chromatic aberration, ACES tone mapping and grain.
 - **Hands:** MediaPipe Hand Landmarker (runs locally in your browser; camera frames never leave your device). Depth is estimated from apparent hand size.
 - **Adaptive quality:** the raymarch resolution scales itself to hold the frame rate. Quality presets go from 65k (Low) to 1M particles (Ultra).
