@@ -59,6 +59,14 @@
   #mCnt{margin-top:6px;font:10.5px ui-monospace,Menlo,monospace;color:rgba(233,242,255,.4)}
   #legend.fade ~ #bio{opacity:1}
   @media(max-width:640px){ #bio{width:160px;font-size:10px} #bio .row{grid-template-columns:60px 1fr} #legend{bottom:auto;top:52px} }
+  @media(max-width:640px){
+    #brand{display:none}
+    #tools{left:8px;right:8px;justify-content:center;flex-wrap:wrap;gap:5px}
+    #tools button{padding:6px 9px;font-size:11px;white-space:nowrap}
+    #status{top:auto;bottom:136px;max-width:92vw;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+    #legend{top:50px;bottom:auto;gap:5px} #legend span{font-size:10.5px;padding:5px 9px}
+    #fps{display:none}
+  }
   #fps{position:absolute;bottom:14px;right:16px;font:11px ui-monospace,Menlo,monospace;color:rgba(233,242,255,.35)}
   #fatal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:20;padding:30px;text-align:center;color:#ffd2d2;background:#000}
 </style>
@@ -128,18 +136,29 @@ if(!gl.getExtension('EXT_color_buffer_float')) fatal('This device cannot render 
 
 const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && innerWidth<1100);
 const QUALITY = {
-  Low:   {sim:256,  rm:0.34, p:0.65, dpr:1.0,  steps:64},
-  Med:   {sim:384,  rm:0.45, p:0.85, dpr:1.25, steps:80},
-  High:  {sim:512,  rm:0.55, p:1.0,  dpr:1.5,  steps:96},
-  Ultra: {sim:1024, rm:0.70, p:1.0,  dpr:2.0,  steps:110},
+  Lite:  {sim:192,  rm:0.28, p:0.55, dpr:1.0,  steps:48,  agents:160, net:320},
+  Low:   {sim:256,  rm:0.34, p:0.65, dpr:1.0,  steps:64,  agents:224, net:448},
+  Med:   {sim:384,  rm:0.45, p:0.85, dpr:1.25, steps:80,  agents:320, net:512},
+  High:  {sim:512,  rm:0.55, p:1.0,  dpr:1.5,  steps:96,  agents:384, net:768},
+  Ultra: {sim:1024, rm:0.70, p:1.0,  dpr:2.0,  steps:110, agents:640, net:1024},
 };
 const QNAMES = Object.keys(QUALITY);
-let qName = isMobile ? 'Low' : 'High';
+// pick a starting mode from the device: phones start light, strong desktop GPUs start high
+function detectQuality(){
+  if(isMobile) return /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? 'Low' : 'Lite';
+  let r = '';
+  try{ const ext = gl.getExtension('WEBGL_debug_renderer_info'); r = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); }catch(e){}
+  if(/RTX|RX\s?[5-9]\d{3}|Radeon Pro|Apple M\d (Pro|Max|Ultra)|Arc A7/i.test(r)) return 'High';
+  if(/Intel|UHD|Iris|Mali|Adreno|PowerVR|SwiftShader|llvmpipe/i.test(r)) return 'Med';
+  return 'High';
+}
+let qName = detectQuality();
 let Q = QUALITY[qName];
 
 const CAM_Z = 3.2, TAN_H = Math.tan(22.5*Math.PI/180);
 const ZOOM_MIN = 1.5, ZOOM_MAX = 11;
 let camZ = CAM_Z, camZT = CAM_Z;   // camera distance (zoom)
+function fitZoom(){ const a = innerWidth/innerHeight; return CAM_Z*Math.pow(clamp(1/a, 1, 2), 0.75); }
 const MAXB = 20;
 
 /* ---------------------------- GLSL ---------------------------- */
@@ -208,6 +227,8 @@ uniform vec4 uGest[2];   // pinch, open, fist
 uniform vec4 uPinch[2];  // xyz, amount
 uniform vec4 uStom, uHeart;
 uniform vec3 uPore, uCoreP;
+uniform sampler2D uNet;
+uniform float uNetR, uNetZ;
 layout(location=0) out vec4 oPos;
 layout(location=1) out vec4 oVel;
 ${COMMON}
@@ -288,6 +309,10 @@ void main(){
       vec3 dc = uCoreP - p; float L = length(dc);
       f += dc/max(L,1e-3) * 0.35 * uEat * smoothstep(2.6, 0.3, L);     // chemotaxis: a hungry cell draws food
       f += -g*sd*0.8*cling + cross(g, normalize(vec3(0.2,1.0,0.1)))*1.0*cling*(seed-0.5);
+      // ride the mycelial veins home: cytoplasmic streaming toward the cell
+      float vein = smoothstep(0.08, 0.9, texture(uNet, p.xy/(2.0*uNetR) + 0.5).r);
+      f += normalize(uCoreP - p + 1e-4)*vein*1.3;
+      f.z += (uNetZ - p.z)*vein*2.2;
       float sc = sdCore(p);
       if(sc < 0.03 && r2.x < uEat*dt*2.5){ st = 1.0; w = 0.0; v = -g*0.5; }
     } else {
@@ -350,6 +375,8 @@ uniform float uEnergy, uMetab, uBeat, uLight, uFull;
 uniform sampler2D uPrev;
 uniform float uBlend, uResY;
 uniform vec2 uJitter;
+uniform sampler2D uNet;
+uniform float uNetR, uNetZ, uNetOn;
 out vec4 o;
 ${COMMON}
 ${BLOBS}
@@ -424,11 +451,27 @@ vec3 shadeOrgan(vec3 p, vec3 rd, int m){
   return col;
 }
 vec2 sph(vec3 ro, vec3 rd, vec4 s){ vec3 oc=ro-s.xyz; float b=dot(oc,rd); float c=dot(oc,oc)-s.w*s.w; float h=b*b-c; if(h<0.0) return vec2(-1.0); h=sqrt(h); return vec2(-b-h, -b+h); }
+vec3 netGlow(vec3 ro, vec3 rd){
+  if(uNetOn < 0.5 || rd.z > -1e-3) return vec3(0.0);
+  float t = (uNetZ - ro.z)/rd.z; if(t < 0.0) return vec3(0.0);
+  vec2 xy = (ro + rd*t).xy;
+  vec2 uv = xy/(2.0*uNetR) + 0.5;
+  if(any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(0.0);
+  vec4 n = texture(uNet, uv);
+  float vein = pow(1.0 - exp(-n.r*0.9), 1.7), core = smoothstep(2.2, 4.0, n.r);
+  float dc = length(xy - uCore.xy);
+  float pulse = 0.5 + 0.5*sin(dc*16.0 - uTime*4.5);
+  vec3 c = pal(0.12 + dc*0.3 + uTime*0.015)*vein*(0.12 + 0.6*pulse*pulse)*(0.35 + 0.8*uEnergy);
+  c += mix(vec3(1.0), pal(0.3 + dc*0.2), 0.5)*core*0.1*(0.5 + pulse);
+  c += vec3(0.5,1.0,0.6)*smoothstep(0.15, 1.5, n.g)*0.035;
+  vec2 e = smoothstep(0.0, 0.12, uv)*smoothstep(1.0, 0.88, uv);
+  return c*e.x*e.y*exp(-t*0.04);
+}
 void main(){
   vec2 ndc = vUv*2.0-1.0 + uJitter;
   vec3 ro = uCam;
   vec3 rd = normalize(vec3(ndc.x*uTanH*uAspect, ndc.y*uTanH, -1.0));
-  vec3 col = env(rd, 5);
+  vec3 col = env(rd, 5) + netGlow(ro, rd);
   float T = 1000.0;
   vec2 tb = sph(ro, rd, uBound);
   if(tb.y > 0.0 && uBlobN > 0){
@@ -477,7 +520,7 @@ void main(){
       int m = gMat;
       vec3 inside;
       if(sOrg >= 0.0){ inside = shadeOrgan(q + rdIn*sOrg, rdIn, m); if(hit) T = t + sOrg; }
-      else inside = env(rdIn, 3);
+      else inside = env(rdIn, 3) + netGlow(q, rdIn);
       float path = min(s, L);
       vec3 cyto = pal(0.55 + uTime*0.01)*0.5 + 0.25;
       inside *= mix(cyto, vec3(1.0), 0.5) * mix(1.0, exp(-path*1.6), 0.7);
@@ -651,6 +694,95 @@ precision highp float;
 in vec4 vC; out vec4 o;
 void main(){ o = vC; }`;
 
+/* ---- mycelial web: physarum agents that grow a transport network out of the cell ----
+   Agents live in a texture (x, y, heading, life). They sense a trail field (R = network,
+   G = food scent) with three sensors, steer toward the strongest signal, and deposit. */
+const AGENT_FS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 vUv;
+uniform sampler2D uAgents, uNet;
+uniform float uDt, uInit, uNetR, uGrow, uCellR, uTime;
+uniform vec3 uCore;
+uniform uint uFrame;
+out vec4 o;
+uvec3 pcg3(uvec3 v){ v=v*1664525u+1013904223u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; return v; }
+vec3 rand3(ivec2 ij, uint salt){ return vec3(pcg3(uvec3(uint(ij.x), uint(ij.y), uFrame*13u+salt)))*(1.0/4294967295.0); }
+float sense(vec2 p){ vec4 n = texture(uNet, p/(2.0*uNetR) + 0.5); return n.r + 2.2*n.g; }
+void main(){
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec4 A = texelFetch(uAgents, ij, 0);
+  vec3 r = rand3(ij, 5u);
+  vec2 p = A.xy; float a = A.z, life = A.w - uDt;
+  if(uInit > 0.5){ life = -r.x*4.0; }
+  if(life <= 0.0){
+    // dormant: sprout from the membrane at a rate set by the cell's energy
+    if(r.y < uGrow*uDt*1.6){
+      float ang = r.z*6.28318;
+      p = uCore.xy + vec2(cos(ang), sin(ang))*uCellR*0.92;
+      a = ang + (r.x-0.5)*0.9;
+      life = 3.0 + r.x*11.0;
+    }
+    o = vec4(p, a, life); return;
+  }
+  const float SA = 0.6, SO = 0.085, RA = 0.42, SPEED = 0.55;
+  vec2 df = vec2(cos(a), sin(a)), dl = vec2(cos(a+SA), sin(a+SA)), dr = vec2(cos(a-SA), sin(a-SA));
+  float F = sense(p + df*SO), L = sense(p + dl*SO), R = sense(p + dr*SO);
+  if(F > L && F > R){}
+  else if(F < L && F < R) a += (r.x < 0.5 ? 1.0 : -1.0)*RA;
+  else if(L > R) a += RA; else a -= RA;
+  a += (r.y - 0.5)*0.16;
+  p += vec2(cos(a), sin(a))*SPEED*uDt;
+  if(abs(p.x) > uNetR*0.96 || abs(p.y) > uNetR*0.96){ a += 3.14159; p = clamp(p, vec2(-uNetR*0.95), vec2(uNetR*0.95)); }
+  o = vec4(p, a, life);
+}`;
+const NETDIFF_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uPrev;
+uniform vec2 uTexel;
+uniform float uDecayR, uDecayG;
+out vec4 o;
+void main(){
+  vec4 s = vec4(0.0);
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) s += texture(uPrev, vUv + vec2(x,y)*uTexel);
+  s /= 9.0;
+  vec4 c = texture(uPrev, vUv);
+  vec4 m = vec4(mix(c.r, s.r, 0.14), mix(c.g, s.g, 0.6), 0.0, 0.0);
+  vec2 e = smoothstep(0.0, 0.03, vUv)*smoothstep(1.0, 0.97, vUv);
+  o = vec4(min(m.r*uDecayR, 4.0)*e.x*e.y, min(m.g*uDecayG, 4.0), 0.0, 1.0);
+}`;
+const AGENTDEP_VS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uAgents;
+uniform int uW;
+uniform float uNetR;
+void main(){
+  ivec2 ij = ivec2(gl_VertexID % uW, gl_VertexID / uW);
+  vec4 A = texelFetch(uAgents, ij, 0);
+  if(A.w <= 0.0){ gl_Position = vec4(2.0,2.0,2.0,1.0); gl_PointSize = 0.0; return; }
+  gl_Position = vec4(A.xy/uNetR, 0.0, 1.0); gl_PointSize = 1.0;
+}`;
+const FOODDEP_VS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uPos, uVel;
+uniform int uW;
+uniform float uNetR;
+void main(){
+  ivec2 ij = ivec2(gl_VertexID % uW, gl_VertexID / uW);
+  float st = floor(texelFetch(uVel, ij, 0).w);
+  vec3 p = texelFetch(uPos, ij, 0).xyz;
+  if(st > 0.5){ gl_Position = vec4(2.0,2.0,2.0,1.0); gl_PointSize = 0.0; return; }
+  gl_Position = vec4(p.xy/uNetR, 0.0, 1.0); gl_PointSize = 2.0;
+}`;
+const DEP_FS = `#version 300 es
+precision highp float;
+uniform vec4 uChan;
+out vec4 o;
+void main(){ o = uChan; }`;
+
 /* ---- trail feedback: warp, decay, hue drift ---- */
 const TRAIL_FS = `#version 300 es
 precision highp float;
@@ -822,12 +954,16 @@ const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
 const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
 
 const P = {
-  sim: program(SIM_FS), rm: program(RM_FS), part: program(PART_FS, PART_VS), shard: program(SHARD_FS, SHARD_VS), stat: program(STAT_FS, STAT_VS), fxaa: program(FXAA_FS),
+  sim: program(SIM_FS), rm: program(RM_FS), part: program(PART_FS, PART_VS), shard: program(SHARD_FS, SHARD_VS), stat: program(STAT_FS, STAT_VS), fxaa: program(FXAA_FS), agent: program(AGENT_FS), netDiff: program(NETDIFF_FS), agentDep: program(DEP_FS, AGENTDEP_VS), foodDep: program(DEP_FS, FOODDEP_VS),
   trail: program(TRAIL_FS), down: program(DOWN_FS), up: program(UP_FS), fin: program(FINAL_FS),
 };
 
 /* ------------------------- render targets ------------------------- */
 let simA, simB, simW = 0, simInit = true;
+let agA, agB, agW = 0, agInit = true, netA, netB;
+const NET_R = 2.7, NET_Z = -0.18;
+let netRes = 512;
+let netOn = true;
 let sceneT, scenePrev, histOK = false, ldrT, trailA, trailB, mips = [];
 let rmScale = Q.rm;
 function buildSim(){
@@ -836,6 +972,12 @@ function buildSim(){
   simA = target(simW, simW, 2, gl.RGBA32F, gl.NEAREST);
   simB = target(simW, simW, 2, gl.RGBA32F, gl.NEAREST);
   simInit = true;
+  freeTarget(agA); freeTarget(agB); freeTarget(netA); freeTarget(netB);
+  agW = Q.agents;
+  agA = target(agW, agW, 1, gl.RGBA32F, gl.NEAREST); agB = target(agW, agW, 1, gl.RGBA32F, gl.NEAREST); agInit = true;
+  netRes = Q.net;
+  netA = target(netRes, netRes); netB = target(netRes, netRes);
+  [netA, netB].forEach(t=>{ bindTarget(t); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); });
 }
 function buildScene(){
   freeTarget(sceneT); freeTarget(scenePrev);
@@ -946,9 +1088,17 @@ function pointerHand(slot, x, y, pressed, fist){
   hands[slot].src = 'pointer'; hands[slot].lastSeen = performance.now();
 }
 canvas.addEventListener('contextmenu', e=>e.preventDefault());
-canvas.addEventListener('pointerdown', e=>{ canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, {x:e.clientX/innerWidth, y:e.clientY/innerHeight, down:true, btn:e.button, type:e.pointerType, shift:e.shiftKey}); lastPointer=performance.now(); });
+let lastTapUp = -1e9, lastTapX = 0, lastTapY = 0;
+canvas.addEventListener('pointerdown', e=>{
+  canvas.setPointerCapture(e.pointerId);
+  const x = e.clientX/innerWidth, y = e.clientY/innerHeight, now = performance.now();
+  // touch: one finger is the sun; double-tap-and-hold pinches (grab / sow)
+  const pinch = e.pointerType !== 'mouse' && now - lastTapUp < 340 && Math.hypot(x-lastTapX, y-lastTapY) < 0.08;
+  pointers.set(e.pointerId, {x, y, down:true, btn:e.button, type:e.pointerType, shift:e.shiftKey, pinch});
+  lastPointer = now;
+});
 canvas.addEventListener('pointermove', e=>{ const p = pointers.get(e.pointerId) || {down:false, btn:0, type:e.pointerType}; p.x=e.clientX/innerWidth; p.y=e.clientY/innerHeight; p.shift=e.shiftKey; p.type=e.pointerType; pointers.set(e.pointerId,p); lastPointer=performance.now(); });
-const pUp = e=>{ const p = pointers.get(e.pointerId); if(!p) return; if(p.type==='mouse'){ p.down=false; } else pointers.delete(e.pointerId); };
+const pUp = e=>{ const p = pointers.get(e.pointerId); if(!p) return; if(p.type==='mouse'){ p.down=false; } else { lastTapUp = performance.now(); lastTapX = p.x; lastTapY = p.y; pointers.delete(e.pointerId); } };
 canvas.addEventListener('pointerup', pUp); canvas.addEventListener('pointercancel', pUp);
 canvas.addEventListener('pointerleave', e=>{ if(e.pointerType==='mouse') pointers.delete(e.pointerId); });
 
@@ -958,7 +1108,8 @@ function feedPointers(){
   list.slice(0,2).forEach((p,i)=>{
     const slot = list.length===1 ? 1 : i;
     if(hands[slot].src==='camera' && now-hands[slot].lastSeen < 200) return;
-    pointerHand(slot, p.x, p.y, p.down && p.btn!==2, (p.down && p.btn===2) || (p.down && p.shift));
+    if(p.type !== 'mouse') pointerHand(slot, p.x, p.y, !!p.pinch, false);
+    else pointerHand(slot, p.x, p.y, p.down && p.btn!==2, (p.down && p.btn===2) || (p.down && p.shift));
   });
 }
 
@@ -1131,6 +1282,33 @@ function bioUi(dt){
   $('mCnt').textContent = 'food '+fmtK(bio.food)+' · inside '+fmtK(bio.swallowed+bio.transit)+' · spores '+fmtK(bio.spores);
 }
 
+/* ------------------------- mycelial web passes ------------------------- */
+function webPass(dt){
+  // 1. agents sense and move
+  { const pr = P.agent; gl.useProgram(pr.p); bindTarget(agB); gl.disable(gl.BLEND);
+    bindTex(0, agA.texs[0], pr.u.uAgents); bindTex(1, netA.texs[0], pr.u.uNet);
+    gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uInit, agInit ? 1 : 0); gl.uniform1f(pr.u.uNetR, NET_R);
+    gl.uniform1f(pr.u.uGrow, 0.12 + 0.88*bio.energy*bio.energy); gl.uniform1f(pr.u.uCellR, 0.35*bodyScale);
+    gl.uniform3fv(pr.u.uCore, core.pos); gl.uniform1ui(pr.u.uFrame, frameNo>>>0); gl.uniform1f(pr.u.uTime, simTime);
+    tri(); agInit = false; [agA, agB] = [agB, agA]; }
+  // 2. diffuse + decay the trail field (the web withers faster when the cell is starving)
+  { const pr = P.netDiff; gl.useProgram(pr.p); bindTarget(netB);
+    bindTex(0, netA.texs[0], pr.u.uPrev); gl.uniform2f(pr.u.uTexel, 1/netRes, 1/netRes);
+    gl.uniform1f(pr.u.uDecayR, 0.925 + 0.045*bio.energy); gl.uniform1f(pr.u.uDecayG, 0.86);
+    tri(); [netA, netB] = [netB, netA]; }
+  // 3. deposit: agents lay trail, food gives off scent
+  bindTarget(netA); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  { const pr = P.agentDep; gl.useProgram(pr.p);
+    bindTex(0, agA.texs[0], pr.u.uAgents); gl.uniform1i(pr.u.uW, agW); gl.uniform1f(pr.u.uNetR, NET_R);
+    gl.uniform4f(pr.u.uChan, 0.07*Math.pow(147456/(agW*agW), 0.5)*Math.pow(netRes/512, 2), 0, 0, 0);
+    gl.drawArrays(gl.POINTS, 0, agW*agW); }
+  { const pr = P.foodDep; gl.useProgram(pr.p);
+    bindTex(0, simA.texs[0], pr.u.uPos); bindTex(1, simA.texs[1], pr.u.uVel); gl.uniform1i(pr.u.uW, simW); gl.uniform1f(pr.u.uNetR, NET_R);
+    gl.uniform4f(pr.u.uChan, 0, 0.012*(65536/(simW*simW)), 0, 0);
+    gl.drawArrays(gl.POINTS, 0, simW*simW); }
+  gl.disable(gl.BLEND);
+}
+
 /* ------------------------- uniform packs ------------------------- */
 const uTips = new Float32Array(40), uPalm = new Float32Array(8), uHVel = new Float32Array(8),
       uGest = new Float32Array(8), uPinch = new Float32Array(8), uLens = new Float32Array(8), uLensP = new Float32Array(8);
@@ -1179,9 +1357,11 @@ function frame(now){
     gl.uniform1f(pr.u.uEat, bio.eat); gl.uniform1f(pr.u.uDigest, bio.digest); gl.uniform1f(pr.u.uTransit, 0.55);
     gl.uniform4fv(pr.u.uStom, organs.stom); gl.uniform4fv(pr.u.uHeart, organs.heart);
     gl.uniform3fv(pr.u.uPore, organs.pore); gl.uniform3fv(pr.u.uCoreP, core.pos);
+    bindTex(3, netA.texs[0], pr.u.uNet); gl.uniform1f(pr.u.uNetR, NET_R); gl.uniform1f(pr.u.uNetZ, NET_Z);
     tri(); simInit = false; [simA, simB] = [simB, simA];
   }
   statsPass();
+  if(netOn) webPass(dt);
   // 2. organism raymarch
   {
     const pr = P.rm; gl.useProgram(pr.p); bindTarget(scenePrev);
@@ -1201,6 +1381,7 @@ function frame(now){
     gl.uniform4f(pr.u.uSun, bio.sun[0], bio.sun[1], bio.sun[2], bio.sunW);
     gl.uniform1f(pr.u.uEnergy, bio.energy); gl.uniform1f(pr.u.uMetab, bio.metab); gl.uniform1f(pr.u.uBeat, bio.beat);
     gl.uniform1f(pr.u.uLight, bio.light); gl.uniform1f(pr.u.uFull, bio.full); gl.uniform1f(pr.u.uScale, bodyScale);
+    bindTex(6, netA.texs[0], pr.u.uNet); gl.uniform1f(pr.u.uNetR, NET_R); gl.uniform1f(pr.u.uNetZ, NET_Z); gl.uniform1f(pr.u.uNetOn, netOn ? 1 : 0);
     tri(); [sceneT, scenePrev] = [scenePrev, sceneT]; histOK = true;
   }
   // 3. trail feedback
@@ -1263,11 +1444,16 @@ function frame(now){
 }
 
 // adaptive raymarch resolution keeps the frame rate up
-let rmLock = 0;
+let rmLock = 0, autoDrops = 0;
 function adapt(rawDt){
   if(rawDt > 0.5 || rmLock) return;
   if(rawDt > 1/40){ slowT += rawDt; fastT = 0; } else if(rawDt < 1/58){ fastT += rawDt; slowT = 0; }
   if(slowT > 1.0 && rmScale > 0.22){ rmScale = Math.max(0.22, rmScale*0.85); buildScene(); slowT = 0; }
+  else if(slowT > 2.5 && rmScale <= 0.2201 && simTime > 6 && autoDrops < 2){
+    const i = QNAMES.indexOf(qName);
+    if(i > 0){ autoDrops++; setQuality(QNAMES[i-1]); toast('Switched to '+qName+' for smoother motion'); }
+    slowT = 0;
+  }
   if(fastT > 3.0 && rmScale < Q.rm){ rmScale = Math.min(Q.rm, rmScale*1.08); buildScene(); fastT = 0; }
 }
 
@@ -1326,7 +1512,8 @@ function begin(withCam){
   $('intro').classList.add('gone'); $('hud').classList.remove('hidden');
   setTimeout(()=>$('legend').classList.add('fade'), 14000);
   lastInput = performance.now();
-  if(withCam) startCamera(); else setStatus('mouse: hover = sun · click pinch/grab · right-click fist','');
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if(withCam) startCamera(); else setStatus(touch ? 'touch: drag = sun · double-tap & hold = grab / sow' : 'mouse: hover = sun · click pinch/grab · right-click fist','');
 }
 $('goCam').onclick = ()=>begin(true);
 $('goMouse').onclick = ()=>begin(false);
@@ -1348,7 +1535,8 @@ addEventListener('keydown', e=>{
   else if(k==='p') $('bPal').click();
   else if(k==='+' || k==='=') zoomBy(1/1.25);
   else if(k==='-' || k==='_') zoomBy(1.25);
-  else if(k==='0') camZT = CAM_Z;
+  else if(k==='0') camZT = fitZoom();
+  else if(k==='n'){ netOn = !netOn; toast('Mycelial web · '+(netOn?'on':'off')); }
   else if(k==='g') $('bGhost').click();
   else if(k==='f') $('bFull').click();
   else if(k==='l') $('legend').classList.toggle('fade');
@@ -1356,8 +1544,9 @@ addEventListener('keydown', e=>{
 canvas.addEventListener('dblclick', ()=>{ if($('intro').classList.contains('gone')) setUi(true); });
 
 // debug / test hook
-window.__morpho = { hands, core, bio, dbg, zoom(z){ camZT=z; }, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
+window.__morpho = { hands, core, bio, dbg, web(v){ netOn=v; }, zoom(z){ camZT=z; }, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
 
+camZ = camZT = fitZoom();
 requestAnimationFrame(t=>{ last=t; requestAnimationFrame(frame); });
 </script>
 </body>
