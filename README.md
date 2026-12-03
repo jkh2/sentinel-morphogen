@@ -32,6 +32,8 @@ Energy makes the cell grow, its veins glow and its heart race. Starve it of ligh
 
 No camera? Mouse and touch work too: hover to shine light (and stir), click (or touch) to pinch and grab, right-click or Shift-click for a fist. Leave it alone for a few seconds and a phantom hand keeps the organism alive.
 
+**Zoom:** scroll wheel, the − / + buttons, or `+` / `−` keys (`0` resets). Back way off to see the whole swarm like a living galaxy, or push in close to watch the organs work.
+
 **Keys:** `Q` quality · `P` palette · `G` camera ghost · `F` fullscreen · `H` hide/show interface · `L` gesture legend
 
 ## How it works
@@ -40,6 +42,7 @@ Everything is one `index.html`, no build step.
 
 - **The cell:** sphere-traced signed-distance fields every frame. The membrane is a glass shell (smooth-union lobes plus your hand blobs, gyroid ripples, thin-film iridescence, bioluminescent veins). Each ray refracts through it and marches the interior: opaque organs (beating heart with folded cristae, swirling nucleus, six sun-tracking chloroplasts) plus volumetric stomach acid and vessels with peristaltic pulses.
 - **Particles:** 65k to 1M particles simulated on the GPU (float textures, ping-pong, multiple render targets), each carrying a metabolic state: food, swallowed, energy in transit, spore. Food is drawn as tiny tumbling 3D triangles whose flat faces flash in the light; energy and spores are glowing points. Particle-state counts are read back asynchronously from the GPU to drive the cell's hunger, energy, growth and heartbeat.
+- **Anti-aliasing:** coverage-blended silhouettes in the ray tracer, jittered temporal supersampling of the ray-traced scene, analytic edge smoothing on every shard, and a final FXAA pass.
 - **Post:** hue-drifting feedback trails, physically styled mip-chain bloom, hand-driven screen-space lensing, chromatic aberration, ACES tone mapping and grain.
 - **Hands:** MediaPipe Hand Landmarker (runs locally in your browser; camera frames never leave your device). Depth is estimated from apparent hand size.
 - **Adaptive quality:** the raymarch resolution scales itself to hold the frame rate. Quality presets go from 65k (Low) to 1M particles (Ultra).
@@ -52,7 +55,8 @@ The newest version is always the live one. Earlier versions are archived and sti
 
 - [v1 · first light](https://jameskeithharwood.com/sentinel-morphogen/v1/): the original glowing organism and plasma swarm
 - [v2 · crystal shards](https://jameskeithharwood.com/sentinel-morphogen/v2/): the swarm as tumbling 3D triangles
-- **v3 · metabolism** (current): the glass-bodied cell that eats, digests in your light and breathes out spores
+- [v3 · metabolism](https://jameskeithharwood.com/sentinel-morphogen/v3/): the glass-bodied cell that eats, digests in your light and breathes out spores
+- **v3.1 · smooth & zoom** (current): anti-aliased edges throughout and a camera you can pull back or push in
 
 ## Credits
 
