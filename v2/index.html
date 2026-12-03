@@ -1,0 +1,1062 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sentinel Morphogen</title>
+<meta name="description" content="Hand-tracked, raymarched living organism and GPU particle swarm. Shape it with your hands.">
+<style>
+  :root{--fg:#e9f2ff;--dim:rgba(233,242,255,.55);--glass:rgba(10,8,20,.42);--line:rgba(255,255,255,.12)}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:#000;color:var(--fg);
+    font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+  canvas#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+  video#cam{position:fixed;inset:0;width:100vw;height:100vh;object-fit:fill;transform:scaleX(-1);
+    opacity:0;mix-blend-mode:screen;pointer-events:none;transition:opacity .6s;filter:grayscale(1) contrast(1.2)}
+  video#cam.on{opacity:.16}
+  .glass{background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+  #intro{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:10;
+    background:radial-gradient(ellipse at center,rgba(0,0,0,.05),rgba(0,0,0,.55));transition:opacity .8s}
+  #intro.gone{opacity:0;pointer-events:none}
+  #intro .card{max-width:520px;margin:20px;padding:30px 30px 24px;border-radius:22px;text-align:center}
+  #intro .mark{letter-spacing:.42em;font-size:11px;color:var(--dim);margin-bottom:10px}
+  #intro h1{font-weight:200;font-size:clamp(30px,6vw,46px);letter-spacing:.12em;margin-bottom:12px;
+    background:linear-gradient(90deg,#9ff6ff,#f6a6ff,#ffd88a,#9ff6ff);background-size:300% 100%;
+    -webkit-background-clip:text;background-clip:text;color:transparent;animation:sh 9s linear infinite}
+  @keyframes sh{to{background-position:300% 0}}
+  #intro p{color:var(--dim);font-size:14px;line-height:1.55;margin-bottom:22px}
+  .btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  button{font:inherit;color:var(--fg);cursor:pointer;border-radius:999px;border:1px solid var(--line);
+    background:rgba(255,255,255,.06);padding:11px 18px;font-size:14px;transition:background .2s,border-color .2s}
+  button:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.3)}
+  button.primary{background:linear-gradient(90deg,rgba(120,240,255,.25),rgba(240,140,255,.25));border-color:rgba(200,200,255,.4)}
+  #intro small{display:block;margin-top:16px;color:rgba(233,242,255,.38);font-size:11.5px;line-height:1.5}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:5;transition:opacity .5s}
+  #hud.hidden{opacity:0}
+  #brand{position:absolute;top:16px;left:18px;font-size:10.5px;letter-spacing:.38em;color:var(--dim)}
+  #status{position:absolute;top:12px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:999px;font-size:12px;color:var(--dim);white-space:nowrap}
+  #status i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#666;margin-right:8px;vertical-align:1px}
+  #status.live i{background:#6fffd2;box-shadow:0 0 10px #6fffd2}
+  #status.warn i{background:#ffb35c}
+  #tools{position:absolute;top:10px;right:12px;display:flex;gap:6px;pointer-events:auto}
+  #tools button{padding:7px 11px;font-size:12px;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  #legend{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;justify-content:center;
+    max-width:96vw;transition:opacity 1.2s}
+  #legend.fade{opacity:0}
+  #legend span{padding:6px 11px;border-radius:999px;font-size:11.5px;color:var(--dim);white-space:nowrap}
+  #legend b{color:var(--fg);font-weight:500}
+  #showUi{position:fixed;top:10px;right:12px;z-index:6;padding:7px 12px;font-size:12px;opacity:0;pointer-events:none;
+    background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:opacity .4s}
+  body.ui-hidden #showUi{opacity:.35;pointer-events:auto}
+  body.ui-hidden #showUi:hover,body.ui-hidden #showUi:focus-visible{opacity:1}
+  #fps{position:absolute;bottom:14px;right:16px;font:11px ui-monospace,Menlo,monospace;color:rgba(233,242,255,.35)}
+  #fatal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:20;padding:30px;text-align:center;color:#ffd2d2;background:#000}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<video id="cam" playsinline muted autoplay></video>
+
+<div id="hud" class="hidden">
+  <div id="brand">SENTINEL · MORPHOGEN</div>
+  <div id="status" class="glass"><i></i><span>starting…</span></div>
+  <div id="tools">
+    <button id="bQual" title="Quality (Q)">High</button>
+    <button id="bShape" title="Particle style (S)">Shards</button>
+    <button id="bPal" title="Palette (P)">Palette</button>
+    <button id="bGhost" title="Camera ghost (G)">Ghost</button>
+    <button id="bFull" title="Fullscreen (F)">⤢</button>
+    <button id="bHide" title="Hide interface (H)">Hide</button>
+  </div>
+  <div id="legend">
+    <span class="glass"><b>Open palm</b> pushes a pressure wave &amp; bends space</span>
+    <span class="glass"><b>Fist</b> gravity well · lensing</span>
+    <span class="glass"><b>Pinch</b> spawns a vortex · pinch the organism to drag it</span>
+    <span class="glass"><b>Two hands</b> plasma bridge · pinch both to stretch</span>
+    <span class="glass"><b>Swipe</b> throws the swarm</span>
+  </div>
+  <div id="fps"></div>
+</div>
+
+<button id="showUi" title="Show interface (H)">Show</button>
+
+<a href="../" style="position:fixed;left:14px;top:38px;z-index:7;font:11px ui-sans-serif,system-ui,sans-serif;color:rgba(233,242,255,.6);text-decoration:none;padding:4px 10px;border:1px solid rgba(255,255,255,.14);border-radius:999px;background:rgba(10,8,20,.42)">Archived v2 · crystal shards · go to latest →</a>
+<div id="intro">
+  <div class="card glass">
+    <div class="mark">SENTINEL</div>
+    <h1>MORPHOGEN</h1>
+    <p>A living organism, raymarched in real time and wrapped in a GPU swarm of particles. Your hands become part of it. Push, pinch, grab and pull it apart.</p>
+    <div class="btns">
+      <button class="primary" id="goCam">Begin with camera</button>
+      <button id="goMouse">Mouse / touch</button>
+    </div>
+    <small>Camera frames never leave your device. Hand tracking runs locally (MediaPipe).<br>Best on a desktop GPU; quality adapts automatically.</small>
+  </div>
+</div>
+<div id="fatal"></div>
+
+<script type="module">
+/* =====================================================================
+   SENTINEL MORPHOGEN
+   GPU particle swarm (MRT ping-pong float textures) + sphere-traced SDF
+   organism + feedback trails + mip bloom + hand-driven space lensing.
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const canvas = $('gl');
+const gl = canvas.getContext('webgl2', {antialias:false, alpha:false, depth:false, stencil:false,
+  powerPreference:'high-performance', preserveDrawingBuffer:false});
+function fatal(msg){ const f=$('fatal'); f.style.display='flex'; f.textContent=msg; throw new Error(msg); }
+if(!gl) fatal('This needs WebGL2. Try a recent Chrome, Edge, Firefox or Safari.');
+if(!gl.getExtension('EXT_color_buffer_float')) fatal('This device cannot render to float textures (EXT_color_buffer_float), which the particle simulation needs.');
+
+const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && innerWidth<1100);
+const QUALITY = {
+  Low:   {sim:256,  rm:0.34, p:0.65, dpr:1.0,  steps:64},
+  Med:   {sim:384,  rm:0.45, p:0.85, dpr:1.25, steps:80},
+  High:  {sim:512,  rm:0.55, p:1.0,  dpr:1.5,  steps:96},
+  Ultra: {sim:1024, rm:0.70, p:1.0,  dpr:2.0,  steps:110},
+};
+const QNAMES = Object.keys(QUALITY);
+let qName = isMobile ? 'Low' : 'High';
+let Q = QUALITY[qName];
+
+const CAM_Z = 3.2, TAN_H = Math.tan(22.5*Math.PI/180);
+const MAXB = 20;
+
+/* ---------------------------- GLSL ---------------------------- */
+const TRI_VS = `#version 300 es
+out vec2 vUv;
+void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2)*2.0-1.0; vUv=p*0.5+0.5; gl_Position=vec4(p,0,1); }`;
+
+const COMMON = `
+float smin(float a,float b,float k){ float h=max(k-abs(a-b),0.0)/k; return min(a,b)-h*h*k*0.25; }
+float gyroid(vec3 p){ return dot(sin(p), cos(p.yzx)); }
+uniform vec3 uPal[4];
+vec3 pal(float t){ return uPal[0] + uPal[1]*cos(6.28318*(uPal[2]*t + uPal[3])); }
+`;
+
+const SNOISE = `
+vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;}
+vec4 mod289(vec4 x){return x-floor(x*(1./289.))*289.;}
+vec4 permute(vec4 x){return mod289(((x*34.)+1.)*x);}
+vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C=vec2(1./6.,1./3.); const vec4 D=vec4(0.,.5,1.,2.);
+  vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+  vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+  vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
+  i=mod289(i);
+  vec4 p=permute(permute(permute(i.z+vec4(0.,i1.z,i2.z,1.))+i.y+vec4(0.,i1.y,i2.y,1.))+i.x+vec4(0.,i1.x,i2.x,1.));
+  float n_=0.142857142857; vec3 ns=n_*D.wyz-D.xzx;
+  vec4 j=p-49.*floor(p*ns.z*ns.z);
+  vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.*x_);
+  vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.-abs(x)-abs(y);
+  vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+  vec4 s0=floor(b0)*2.+1.; vec4 s1=floor(b1)*2.+1.; vec4 sh=-step(h,vec4(0.));
+  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+  vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+  vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+  p0*=norm.x;p1*=norm.y;p2*=norm.z;p3*=norm.w;
+  vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.); m=m*m;
+  return 42.*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}`;
+
+const BLOBS = `
+uniform vec4 uBlobs[${MAXB}];
+uniform float uBlobK[${MAXB}];
+uniform int uBlobN;
+float sdBlobs(vec3 p){
+  float d = 1e3;
+  for(int i=0;i<${MAXB};i++){ if(i>=uBlobN) break; vec4 b=uBlobs[i]; d = smin(d, length(p-b.xyz)-b.w, uBlobK[i]); }
+  return d;
+}`;
+
+/* ---- particle simulation (writes position+life, velocity+seed) ---- */
+const SIM_FS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 vUv;
+uniform sampler2D uPos, uVel;
+uniform float uTime, uDt, uInit, uFlow, uBridge;
+uniform uint uFrame;
+uniform vec4 uTips[10];
+uniform vec4 uPalm[2];
+uniform vec4 uHVel[2];
+uniform vec4 uGest[2];   // pinch, open, fist
+uniform vec4 uPinch[2];  // xyz, amount
+layout(location=0) out vec4 oPos;
+layout(location=1) out vec4 oVel;
+${COMMON}
+${SNOISE}
+${BLOBS}
+uvec3 pcg3(uvec3 v){ v=v*1664525u+1013904223u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; return v; }
+vec3 rand3(ivec2 ij, uint salt){ return vec3(pcg3(uvec3(uint(ij.x), uint(ij.y), uFrame*7u+salt)))*(1.0/4294967295.0); }
+vec3 rdir(vec2 r){ float z=r.x*2.-1.; float a=r.y*6.28318; float s=sqrt(max(0.,1.-z*z)); return vec3(s*cos(a), s*sin(a), z); }
+vec3 pot(vec3 p){ return vec3(snoise(p), snoise(p+vec3(31.4,-17.2,9.1)), snoise(p+vec3(-7.3,53.1,-21.7))); }
+vec3 curl(vec3 p){
+  const float e=0.12; vec3 dx=vec3(e,0,0), dy=vec3(0,e,0), dz=vec3(0,0,e);
+  vec3 x0=pot(p-dx), x1=pot(p+dx), y0=pot(p-dy), y1=pot(p+dy), z0=pot(p-dz), z1=pot(p+dz);
+  return vec3((y1.z-y0.z)-(z1.y-z0.y), (z1.x-z0.x)-(x1.z-x0.z), (x1.y-x0.y)-(y1.x-y0.x))/(2.*e);
+}
+vec3 bgrad(vec3 p){
+  const vec2 k=vec2(1,-1)*0.03;
+  return normalize(k.xyy*sdBlobs(p+k.xyy)+k.yyx*sdBlobs(p+k.yyx)+k.yxy*sdBlobs(p+k.yxy)+k.xxx*sdBlobs(p+k.xxx)+1e-6);
+}
+void main(){
+  ivec2 ij = ivec2(gl_FragCoord.xy);
+  vec3 rnd = rand3(ij, 1u);
+  if(uInit > 0.5){
+    vec3 d = rdir(rnd.xy);
+    oPos = vec4(d*pow(rnd.z,0.4)*1.7, 0.2 + rnd.x*7.0);
+    oVel = vec4(0,0,0, rand3(ij,9u).x);
+    return;
+  }
+  vec4 P = texelFetch(uPos, ij, 0), V = texelFetch(uVel, ij, 0);
+  vec3 p=P.xyz, v=V.xyz; float life=P.w - uDt, seed=V.w;
+  if(life <= 0.0){
+    vec3 r2 = rand3(ij, 3u);
+    vec3 d = rdir(rnd.xy);
+    int h = r2.x < 0.5 ? 0 : 1;
+    if(uPinch[h].w > 0.05 && r2.y < uPinch[h].w*0.22){
+      p = uPinch[h].xyz + d*0.05*r2.z; v = d*0.8;
+    } else {
+      int k = min(int(r2.y*float(uBlobN)), uBlobN-1);
+      vec4 b = uBlobs[k];
+      p = b.xyz + d*b.w*(0.95+0.25*r2.z); v = d*0.25;
+    }
+    life = 1.5 + r2.z*6.5;
+  }
+  float sgn = seed > 0.5 ? 1.0 : -1.0;
+  vec3 f = curl(p*0.55 + vec3(0.0, 0.0, uTime*0.045)) * uFlow;
+
+  // skin cling: particles crawl over the organism like spores / cilia
+  float sd = sdBlobs(p);
+  vec3 g = bgrad(p);
+  float cling = exp(-abs(sd)*2.6);
+  f += -g * sd * 4.0 * cling;
+  f += cross(g, normalize(vec3(0.2,1.0,0.1))) * 1.6 * cling * (seed-0.5);
+
+  // fingertips: plasma swarms that orbit each fingertip
+  for(int i=0;i<10;i++){
+    vec4 t = uTips[i]; if(t.w < 0.01) continue;
+    vec3 d = t.xyz - p; float r2 = dot(d,d); float w = t.w*exp(-r2*7.0);
+    f += d*w*3.5 + cross(d, vec3(0,0,1))*w*7.0*sgn;
+  }
+  // palms
+  for(int h=0;h<2;h++){
+    float pres = uPalm[h].w; if(pres < 0.01) continue;
+    vec3 d = uPalm[h].xyz - p; float r2 = dot(d,d)+0.015; float r = sqrt(r2); vec3 n = d/r;
+    float open = uGest[h].y, fist = uGest[h].z;
+    f -= n * open * 2.6 * exp(-r2*2.2) * pres;                 // pressure wave
+    f += n * fist * 5.5 / (r2*3.0+0.25) * pres;                // gravity well
+    f += cross(n, vec3(0,0,1)) * fist * 4.0/(r2*4.0+0.35)*pres; // accretion swirl
+    f += uHVel[h].xyz * 3.0 * exp(-r2*2.5) * pres;             // swipe injection
+    vec4 pp = uPinch[h];
+    if(pp.w > 0.01){
+      vec3 dq = pp.xyz - p; float q2 = dot(dq,dq)+0.01;
+      f += dq*pp.w*4.5/(q2*6.0+0.2);
+      f += cross(dq, normalize(vec3(0.3,1.0,0.25)))*pp.w*11.0*exp(-q2*7.0);
+    }
+  }
+  // two hands: plasma bridge between palms
+  float bw = min(uPalm[0].w, uPalm[1].w) * uBridge;
+  if(bw > 0.01){
+    vec3 a=uPalm[0].xyz, b=uPalm[1].xyz, ab=b-a; float L2=max(dot(ab,ab),1e-4);
+    float hh = clamp(dot(p-a,ab)/L2, 0.0, 1.0); vec3 c = a+ab*hh; vec3 d = c-p; float r2 = dot(d,d);
+    vec3 ax = ab*inversesqrt(L2);
+    f += d*bw*2.2*exp(-r2*1.2) + cross(d, ax)*bw*6.0*exp(-r2*4.0) + ax*bw*sgn*1.8*exp(-r2*5.0);
+  }
+  float L = length(p);
+  f -= p * smoothstep(1.35, 2.6, L) * 2.2;
+
+  v += f * uDt;
+  v *= exp(-uDt*1.55);
+  float sp = length(v); if(sp > 6.0) v *= 6.0/sp;
+  p += v * uDt;
+  oPos = vec4(p, life);
+  oVel = vec4(v, seed);
+}`;
+
+/* ---- organism: sphere-traced SDF with SSS, iridescence, veins ---- */
+const RM_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform float uTime, uAspect, uEnvGain;
+uniform vec3 uCam;
+uniform float uTanH;
+uniform vec4 uBound;
+uniform int uSteps;
+uniform vec4 uPinch[2];
+uniform vec3 uCore;
+out vec4 o;
+${COMMON}
+${BLOBS}
+float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),u.x), mix(h21(i+vec2(0,1)),h21(i+1.),u.x), u.y); }
+float fbm(vec2 p, int oct){ float s=0., a=0.5; mat2 m=mat2(1.6,1.2,-1.2,1.6);
+  for(int i=0;i<6;i++){ if(i>=oct) break; s+=a*vnoise(p); p=m*p; a*=0.5; } return s; }
+vec3 env(vec3 rd, int oct){
+  vec2 q = rd.xy/(1.45 - rd.z) * 2.2;
+  float t = uTime*0.035;
+  vec2 w = vec2(fbm(q + vec2(t, -t*0.7), oct), fbm(q + vec2(5.2,1.3) - t, oct));
+  float n = fbm(q + 2.6*w + vec2(t*1.7, t), oct);
+  vec3 c = pal(n*1.3 + w.x*0.7 + uTime*0.012);
+  c = mix(c, c*c*1.6, 0.5) * pow(n, 4.0)*1.5;
+  c = min(c, vec3(0.9));
+  c += pal(w.y + 0.5)*0.02 + vec3(0.006, 0.0, 0.016);
+  return c*uEnvGain;
+}
+float map(vec3 p){
+  float d = sdBlobs(p);
+  if(d > 0.25) return d - 0.08;
+  vec3 q = p*5.2 + vec3(0.0, uTime*0.22, uTime*0.11);
+  d += 0.042*gyroid(q) + 0.013*gyroid(q*2.4 + 1.7 - uTime*0.35);
+  return d;
+}
+vec3 calcN(vec3 p){
+  const vec2 k=vec2(1,-1)*0.0016;
+  return normalize(k.xyy*map(p+k.xyy)+k.yyx*map(p+k.yyx)+k.yxy*map(p+k.yxy)+k.xxx*map(p+k.xxx));
+}
+vec3 shade(vec3 p, vec3 rd){
+  vec3 n = calcN(p);
+  vec3 L1 = normalize(vec3(0.6,0.8,0.55)), L2 = normalize(vec3(-0.75,-0.25,0.45));
+  float ndv = max(dot(n,-rd), 0.0);
+  float fres = pow(1.0-ndv, 3.0);
+  // ambient occlusion
+  float occ=0.0, sc=1.0;
+  for(int i=1;i<=4;i++){ float h=0.035*float(i); occ += (h-map(p+n*h))*sc; sc*=0.62; }
+  occ = clamp(1.0-occ*5.0, 0.0, 1.0);
+  // thickness probe for subsurface scattering
+  float th=0.0;
+  for(int i=1;i<=3;i++){ float h=0.09*float(i); th += clamp(-map(p-n*h)/h, 0.0, 1.0); }
+  th /= 3.0;
+  float trans = 1.0 - th;
+  float dc = length(p - uCore);
+  vec3 inner = mix(pal(0.08 + dc*0.35 + uTime*0.01), pal(0.45 + dc*0.6), smoothstep(0.1,0.5,dc)) * vec3(1.0,0.8,0.9);
+  vec3 sss = inner * (0.05 + trans*trans*1.25) * (0.55 + 0.45*max(dot(-n,L1),0.0) + 0.6*pow(max(dot(rd,L1),0.0),3.0));
+  // thin-film iridescence
+  float film = 0.5+0.5*gyroid(p*3.1 + uTime*0.18);
+  vec3 irid = 0.5+0.5*cos(6.28318*(vec3(0.0,0.33,0.67) + film*1.4 + ndv*1.1));
+  // bioluminescent veins with travelling pulses
+  float vg = gyroid(p*11.0 + vec3(uTime*0.3, 0.0, -uTime*0.2));
+  float vein = pow(1.0 - smoothstep(0.0, 0.2, abs(vg)), 3.0);
+  float pulse = 0.5 + 0.5*sin(uTime*2.6 - dc*11.0);
+  float energy = 1.0;
+  for(int h=0;h<2;h++){ vec3 dq=p-uPinch[h].xyz; energy += uPinch[h].w*4.0*exp(-dot(dq,dq)*14.0); }
+  vec3 emit = pal(0.62 + dc*0.5 + uTime*0.02) * vein * (0.35 + 2.6*pulse*pulse*pulse) * energy * (0.5+0.5*trans);
+  emit += pal(0.3 + uTime*0.03 + ndv) * pow(fres, 2.0) * 0.9;
+  vec3 R = reflect(rd, n);
+  vec3 refl = env(R, 3) * 2.2 + vec3(0.02);
+  float dif = max(dot(n,L1),0.0)*0.55 + max(dot(n,L2),0.0)*0.22;
+  float spec = pow(max(dot(reflect(-L1,n), -rd),0.0), 60.0)*1.8 + pow(max(dot(reflect(-L2,n), -rd),0.0), 30.0)*0.5;
+  vec3 rfr = env(refract(rd, n, 0.72), 2) * inner * 2.0 * (1.0-fres) * trans;
+  vec3 col = sss*occ + inner*dif*occ*0.25 + irid*refl*(0.08 + fres*1.6) + spec*mix(vec3(1), irid, 0.6) + emit + rfr;
+  return col;
+}
+vec2 sph(vec3 ro, vec3 rd, vec4 s){ vec3 oc=ro-s.xyz; float b=dot(oc,rd); float c=dot(oc,oc)-s.w*s.w; float h=b*b-c; if(h<0.0) return vec2(-1.0); h=sqrt(h); return vec2(-b-h, -b+h); }
+void main(){
+  vec2 ndc = vUv*2.0-1.0;
+  vec3 ro = uCam;
+  vec3 rd = normalize(vec3(ndc.x*uTanH*uAspect, ndc.y*uTanH, -1.0));
+  vec3 col = env(rd, 5);
+  float T = 1000.0;
+  vec2 tb = sph(ro, rd, uBound);
+  if(tb.y > 0.0 && uBlobN > 0){
+    float t = max(tb.x, 0.0); bool hit=false; float dmin=1e3;
+    for(int i=0;i<160;i++){
+      if(i>=uSteps) break;
+      vec3 p = ro + rd*t; float d = map(p);
+      dmin = min(dmin, d);
+      if(d < 0.0012*t){ hit=true; break; }
+      t += d*0.62;
+      if(t > tb.y) break;
+    }
+    if(hit){ T=t; col = shade(ro+rd*t, rd); }
+    else { col += pal(0.55 + uTime*0.02) * exp(-max(dmin,0.0)*14.0) * 0.22; } // aura
+  }
+  o = vec4(col, T);
+}`;
+
+/* ---- particles: point sprites into HDR trail buffer ---- */
+const PART_VS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uPos, uVel;
+uniform int uSimW;
+uniform vec3 uCam;
+uniform float uTanH, uAspect, uResY, uSize, uTime;
+out vec3 vCol; out float vA; out float vDist;
+${COMMON}
+void main(){
+  ivec2 ij = ivec2(gl_VertexID % uSimW, gl_VertexID / uSimW);
+  vec4 P = texelFetch(uPos, ij, 0), V = texelFetch(uVel, ij, 0);
+  vec3 view = P.xyz - uCam;
+  float z = -view.z;
+  if(z < 0.15){ gl_Position = vec4(2.0,2.0,2.0,1.0); gl_PointSize = 0.0; return; }
+  gl_Position = vec4(view.x/(uTanH*uAspect), view.y/uTanH, 0.0, z);
+  float sp = length(V.xyz), seed = V.w;
+  gl_PointSize = clamp(uSize*uResY/z*(0.45+seed*0.8)*(1.0+sp*0.08), 1.0, 24.0);
+  vCol = pal(seed*0.38 + sp*0.11 + length(P.xyz)*0.16 + uTime*0.02) * (0.22 + sp*0.5 + 1.2*step(0.985,seed));
+  vA = smoothstep(0.0, 0.7, P.w) * smoothstep(0.9, 1.9, z);
+  vDist = length(view);
+}`;
+const PART_FS = `#version 300 es
+precision highp float;
+in vec3 vCol; in float vA; in float vDist;
+uniform sampler2D uScene;
+uniform vec2 uRes;
+uniform float uIntensity;
+out vec4 o;
+void main(){
+  vec2 c = gl_PointCoord*2.0-1.0; float r2 = dot(c,c); if(r2 > 1.0) discard;
+  float fall = exp(-r2*3.2);
+  float sceneT = texture(uScene, gl_FragCoord.xy/uRes).a;
+  float occ = vDist > sceneT + 0.04 ? 0.16 : 1.0;
+  o = vec4(vCol*fall*vA*occ*uIntensity, 1.0);
+}`;
+
+/* ---- shards: each particle is a tumbling 3D triangle with flat-shaded glints ---- */
+const SHARD_VS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uPos, uVel;
+uniform int uSimW;
+uniform vec3 uCam;
+uniform float uTanH, uAspect, uResY, uSize, uTime;
+out vec3 vCol; out float vA; out float vDist; out vec3 vN; out vec3 vView; out vec3 vBary;
+${COMMON}
+mat3 rotAxis(vec3 a, float t){
+  float s=sin(t), c=cos(t), oc=1.0-c;
+  return mat3(oc*a.x*a.x+c, oc*a.x*a.y+a.z*s, oc*a.z*a.x-a.y*s,
+              oc*a.x*a.y-a.z*s, oc*a.y*a.y+c, oc*a.y*a.z+a.x*s,
+              oc*a.z*a.x+a.y*s, oc*a.y*a.z-a.x*s, oc*a.z*a.z+c);
+}
+void main(){
+  int pid = gl_VertexID / 3, corner = gl_VertexID - pid*3;
+  ivec2 ij = ivec2(pid % uSimW, pid / uSimW);
+  vec4 P = texelFetch(uPos, ij, 0), V = texelFetch(uVel, ij, 0);
+  float seed = V.w, sp = length(V.xyz);
+  vec3 c0 = P.xyz - uCam; float z0 = -c0.z;
+  if(z0 < 0.15){ gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
+  vec3 h = fract(sin(vec3(seed*91.3, seed*47.7+3.1, seed*13.1+7.7))*43758.5453);
+  vec3 axis = normalize(h*2.0-1.0 + vec3(1e-3));
+  float ang = uTime*(0.5+h.x*2.2)*(1.0+sp*1.4) + h.y*6.2832;
+  mat3 R = rotAxis(axis, ang);
+  float a = float(corner)*2.0944 + (corner==1 ? h.z*0.7 : 0.0);
+  vec3 local = vec3(cos(a), sin(a)*(0.5+h.y*0.7), 0.0);
+  float px = 2.0*uTanH*z0/uResY;
+  float sz = max(uSize*(0.45+seed*1.0), px*1.6);
+  vec3 off = R*local*sz;
+  if(corner==0) off += V.xyz*min(sp, 3.0)*0.007;   // motion stretch
+  vec3 view = c0 + off; float z = -view.z;
+  gl_Position = vec4(view.x/(uTanH*uAspect), view.y/uTanH, 0.0, z);
+  vN = R*vec3(0.0,0.0,1.0);
+  vView = normalize(view);
+  vBary = corner==0 ? vec3(1,0,0) : corner==1 ? vec3(0,1,0) : vec3(0,0,1);
+  vCol = pal(seed*0.38 + sp*0.11 + length(P.xyz)*0.16 + uTime*0.02) * (0.22 + sp*0.45 + 1.0*step(0.985,seed));
+  vA = smoothstep(0.0, 0.7, P.w) * smoothstep(0.9, 1.9, z0);
+  vDist = length(c0);
+}`;
+const SHARD_FS = `#version 300 es
+precision highp float;
+in vec3 vCol; in float vA; in float vDist; in vec3 vN; in vec3 vView; in vec3 vBary;
+uniform sampler2D uScene;
+uniform vec2 uRes;
+uniform float uIntensity;
+out vec4 o;
+void main(){
+  vec3 n = normalize(vN), Vd = -vView;
+  if(dot(n, Vd) < 0.0) n = -n;
+  vec3 L1 = normalize(vec3(0.6,0.8,0.55)), L2 = normalize(vec3(-0.75,-0.25,0.45)), L3 = normalize(vec3(0.0,-0.6,0.8));
+  float ndv = max(dot(n,Vd), 0.0);
+  float spec = pow(max(dot(reflect(-L1,n),Vd),0.0), 48.0)*3.2
+             + pow(max(dot(reflect(-L2,n),Vd),0.0), 28.0)*1.0
+             + pow(max(dot(reflect(-L3,n),Vd),0.0), 20.0)*0.45;
+  float fres = pow(1.0-ndv, 2.0);
+  float dif = 0.25 + 0.75*max(dot(n,L1),0.0);
+  float edge = 1.0 - smoothstep(0.0, 0.16, min(vBary.x, min(vBary.y, vBary.z)));
+  vec3 iri = 0.5+0.5*cos(6.28318*(vec3(0.0,0.33,0.67) + ndv*1.3));
+  vec3 col = vCol*(dif*0.45 + fres*0.6 + edge*0.5) + spec*mix(vec3(1.0), vCol*1.6+iri*0.6, 0.7);
+  float sceneT = texture(uScene, gl_FragCoord.xy/uRes).a;
+  float occ = vDist > sceneT + 0.04 ? 0.16 : 1.0;
+  o = vec4(col*vA*occ*uIntensity, 1.0);
+}`;
+
+/* ---- trail feedback: warp, decay, hue drift ---- */
+const TRAIL_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uPrev;
+uniform float uDecay, uTime, uHue, uAspect;
+uniform vec4 uLens[2];   // uv.xy, open, pinch
+uniform vec4 uLensP[2];  // presence, fist
+out vec4 o;
+vec3 hueRot(vec3 c, float a){ const vec3 k=vec3(0.57735); float ca=cos(a); return c*ca + cross(k,c)*sin(a) + k*dot(k,c)*(1.0-ca); }
+void main(){
+  vec2 uv = vUv; vec2 c = uv-0.5;
+  float a = 0.0018*sin(uTime*0.11);
+  c = mat2(cos(a),-sin(a),sin(a),cos(a))*c*0.9965;
+  c += 0.0011*vec2(sin(uv.y*9.0+uTime*0.7), cos(uv.x*9.0-uTime*0.6));
+  uv = c+0.5;
+  for(int h=0;h<2;h++){
+    float pres = uLensP[h].x; if(pres < 0.01) continue;
+    vec2 d = uv-uLens[h].xy; d.x *= uAspect; float r2 = dot(d,d);
+    float s = (uLens[h].w*0.07 + uLensP[h].y*0.03)*pres*exp(-r2*30.0);
+    d = mat2(cos(s),-sin(s),sin(s),cos(s))*d;
+    d *= 1.0 + uLensP[h].y*pres*0.012*exp(-r2*12.0);
+    d.x /= uAspect; uv = uLens[h].xy + d;
+  }
+  vec3 col = texture(uPrev, uv).rgb * uDecay;
+  vec2 e = smoothstep(0.0, 0.02, uv) * smoothstep(1.0, 0.98, uv);
+  col *= e.x*e.y;
+  o = vec4(hueRot(col, uHue), 1.0);
+}`;
+
+/* ---- bloom ---- */
+const DOWN_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSrc, uScene, uTrail;
+uniform vec2 uTexel;
+uniform int uFirst;
+out vec4 o;
+vec3 S(vec2 uv){ return uFirst==1 ? texture(uScene,uv).rgb + texture(uTrail,uv).rgb : texture(uSrc,uv).rgb; }
+void main(){
+  vec2 t=uTexel, uv=vUv;
+  vec3 a=S(uv+t*vec2(-2,2)), b=S(uv+t*vec2(0,2)), c=S(uv+t*vec2(2,2));
+  vec3 d=S(uv+t*vec2(-2,0)), e=S(uv), f=S(uv+t*vec2(2,0));
+  vec3 g=S(uv+t*vec2(-2,-2)), h=S(uv+t*vec2(0,-2)), i=S(uv+t*vec2(2,-2));
+  vec3 j=S(uv+t*vec2(-1,1)), k=S(uv+t*vec2(1,1)), l=S(uv+t*vec2(-1,-1)), m=S(uv+t*vec2(1,-1));
+  vec3 col = e*0.125 + (a+c+g+i)*0.03125 + (b+d+f+h)*0.0625 + (j+k+l+m)*0.125;
+  if(uFirst==1) col = min(col, vec3(40.0));
+  o = vec4(col, 1.0);
+}`;
+const UP_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSrc;
+uniform vec2 uTexel;
+out vec4 o;
+void main(){
+  vec2 t=uTexel, uv=vUv;
+  vec3 c = texture(uSrc,uv).rgb*4.0;
+  c += (texture(uSrc,uv+vec2(-t.x,0)).rgb + texture(uSrc,uv+vec2(t.x,0)).rgb + texture(uSrc,uv+vec2(0,-t.y)).rgb + texture(uSrc,uv+vec2(0,t.y)).rgb)*2.0;
+  c += texture(uSrc,uv+vec2(-t.x,-t.y)).rgb + texture(uSrc,uv+vec2(t.x,-t.y)).rgb + texture(uSrc,uv+vec2(-t.x,t.y)).rgb + texture(uSrc,uv+t).rgb;
+  o = vec4(c/16.0, 1.0);
+}`;
+
+/* ---- final: hand lensing, chromatic aberration, tonemap ---- */
+const FINAL_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uScene, uTrail, uBloom;
+uniform vec4 uLens[2];
+uniform vec4 uLensP[2];
+uniform float uAspect, uTime, uBloomK, uExposure;
+out vec4 o;
+vec3 src(vec2 uv){ return texture(uScene,uv).rgb + texture(uTrail,uv).rgb; }
+vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
+void main(){
+  vec2 uv = vUv; vec2 ca = vec2(0.0);
+  for(int h=0;h<2;h++){
+    float pres = uLensP[h].x; if(pres < 0.01) continue;
+    vec2 d = uv-uLens[h].xy; d.x *= uAspect; float r2 = dot(d,d);
+    float bub = uLens[h].z*pres*exp(-r2*11.0);          // open palm: refracting bubble
+    float fist = uLensP[h].y*pres*exp(-r2*16.0);        // fist: gravitational lens
+    float tw = uLens[h].w*pres*2.4*exp(-r2*40.0);       // pinch: twist
+    d *= 1.0 - 0.32*bub + 0.30*fist;
+    d = mat2(cos(tw),-sin(tw),sin(tw),cos(tw))*d;
+    ca += normalize(d+1e-5)*(bub*0.8 + fist + tw*0.25)*0.007;
+    d.x /= uAspect; uv = uLens[h].xy + d;
+  }
+  vec2 rad = uv-0.5;
+  ca += rad*dot(rad,rad)*0.018;
+  vec3 col = vec3(src(uv+ca).r, src(uv).g, src(uv-ca).b);
+  vec3 bl = vec3(texture(uBloom,uv+ca*1.6).r, texture(uBloom,uv).g, texture(uBloom,uv-ca*1.6).b);
+  col += bl*uBloomK;
+  col = aces(col*uExposure);
+  col *= 1.0 - 0.55*dot(vUv-0.5, vUv-0.5);
+  col = pow(col, vec3(1.0/2.2));
+  col += (hash(gl_FragCoord.xy + fract(uTime)*91.7)-0.5)*0.022;
+  o = vec4(col, 1.0);
+}`;
+
+/* ------------------------- GL plumbing ------------------------- */
+function sh(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)){
+    const log = gl.getShaderInfoLog(s); console.error(log, src.split('\n').map((l,i)=>(i+1)+': '+l).join('\n'));
+    fatal('Shader compile failed: '+log);
+  }
+  return s;
+}
+function program(fs, vs=TRI_VS){
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p, gl.LINK_STATUS)) fatal('Program link failed: '+gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for(let i=0;i<n;i++){ const info = gl.getActiveUniform(p,i); u[info.name.replace(/\[0\]$/,'')] = gl.getUniformLocation(p, info.name); }
+  return {p, u: new Proxy(u, {get:(o,k)=> k in o ? o[k] : null})};
+}
+function texture(w, h, internal, filter){
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, internal, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function target(w, h, n=1, internal=gl.RGBA16F, filter=gl.LINEAR){
+  const texs = []; for(let i=0;i<n;i++) texs.push(texture(w,h,internal,filter));
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  texs.forEach((t,i)=>gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0+i, gl.TEXTURE_2D, t, 0));
+  gl.drawBuffers(texs.map((_,i)=>gl.COLOR_ATTACHMENT0+i));
+  const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if(st !== gl.FRAMEBUFFER_COMPLETE) fatal('Framebuffer incomplete: 0x'+st.toString(16));
+  return {fb, texs, w, h};
+}
+function freeTarget(t){ if(!t) return; t.texs.forEach(x=>gl.deleteTexture(x)); gl.deleteFramebuffer(t.fb); }
+function bindTarget(t){ gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fb : null); gl.viewport(0,0, t ? t.w : canvas.width, t ? t.h : canvas.height); }
+function bindTex(unit, tex, loc){ gl.activeTexture(gl.TEXTURE0+unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); }
+const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+const P = {
+  sim: program(SIM_FS), rm: program(RM_FS), part: program(PART_FS, PART_VS), shard: program(SHARD_FS, SHARD_VS),
+  trail: program(TRAIL_FS), down: program(DOWN_FS), up: program(UP_FS), fin: program(FINAL_FS),
+};
+
+/* ------------------------- render targets ------------------------- */
+let simA, simB, simW = 0, simInit = true;
+let sceneT, trailA, trailB, mips = [];
+let rmScale = Q.rm;
+function buildSim(){
+  freeTarget(simA); freeTarget(simB);
+  simW = Q.sim;
+  simA = target(simW, simW, 2, gl.RGBA32F, gl.NEAREST);
+  simB = target(simW, simW, 2, gl.RGBA32F, gl.NEAREST);
+  simInit = true;
+}
+function buildScene(){
+  freeTarget(sceneT);
+  sceneT = target(Math.max(16, Math.round(canvas.width*rmScale)), Math.max(16, Math.round(canvas.height*rmScale)));
+}
+function buildScreen(){
+  const dpr = Math.min(devicePixelRatio||1, Q.dpr);
+  canvas.width = Math.round(innerWidth*dpr); canvas.height = Math.round(innerHeight*dpr);
+  freeTarget(trailA); freeTarget(trailB); mips.forEach(freeTarget); mips = [];
+  const tw = Math.max(16, Math.round(canvas.width*Q.p)), th = Math.max(16, Math.round(canvas.height*Q.p));
+  trailA = target(tw, th); trailB = target(tw, th);
+  [trailA, trailB].forEach(t=>{ bindTarget(t); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); });
+  let w = tw>>1, h = th>>1;
+  for(let i=0;i<6 && w>=8 && h>=8;i++){ mips.push(target(w,h)); w>>=1; h>>=1; }
+  buildScene();
+}
+function setQuality(name){
+  qName = name; Q = QUALITY[name]; rmScale = Q.rm;
+  buildSim(); buildScreen();
+  $('bQual').textContent = name + ' · ' + (Q.sim*Q.sim >= 1e6 ? (Q.sim*Q.sim/1e6).toFixed(1)+'M' : Math.round(Q.sim*Q.sim/1000)+'k');
+}
+setQuality(qName);
+addEventListener('resize', ()=>buildScreen());
+
+/* ------------------------- palettes ------------------------- */
+const PALETTES = [
+  {name:'Abyssal',    v:[[.5,.5,.5],[.5,.5,.5],[1,1,.5],[.8,.9,.3]]},
+  {name:'Spectral',   v:[[.5,.5,.5],[.5,.5,.5],[1,1,1],[0,.33,.67]]},
+  {name:'Ember Flesh',v:[[.5,.5,.5],[.5,.5,.5],[1,.7,.4],[0,.15,.2]]},
+  {name:'Acid',       v:[[.5,.5,.5],[.5,.5,.5],[2,1,0],[.5,.2,.25]]},
+  {name:'Ultraviolet',v:[[.55,.4,.6],[.45,.45,.4],[1,1,1],[.65,.85,.95]]},
+];
+let style = 'Shards';
+let palIdx = 0, palT = 1, palAuto = true, palClock = 0;
+let palFrom = PALETTES[0].v, palTo = PALETTES[0].v;
+const palNow = new Float32Array(12);
+function nextPalette(manual){
+  palFrom = Array.from({length:4},(_,i)=>[palNow[i*3],palNow[i*3+1],palNow[i*3+2]]);
+  palIdx = (palIdx+1)%PALETTES.length; palTo = PALETTES[palIdx].v; palT = 0; palClock = 0;
+  if(manual){ palAuto = false; toast('Palette · '+PALETTES[palIdx].name); }
+}
+function updatePalette(dt){
+  palClock += dt; if(palAuto && palClock > 45) nextPalette(false);
+  palT = Math.min(1, palT + dt/2.5);
+  const s = palT*palT*(3-2*palT);
+  for(let i=0;i<4;i++) for(let j=0;j<3;j++) palNow[i*3+j] = palFrom[i][j] + (palTo[i][j]-palFrom[i][j])*s;
+}
+updatePalette(0);
+
+/* ------------------------- vector helpers ------------------------- */
+const V = {
+  lerp:(a,b,t)=>[a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t],
+  sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+  mul:(a,s)=>[a[0]*s,a[1]*s,a[2]*s], len:a=>Math.hypot(a[0],a[1],a[2]),
+  dist:(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]),
+};
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const sstep=(a,b,x)=>{ const t=clamp((x-a)/(b-a),0,1); return t*t*(3-2*t); };
+const remap=(x,a,b,c,d)=>c+(d-c)*clamp((x-a)/(b-a),0,1);
+
+/* ------------------------- hands state ------------------------- */
+function newHand(){
+  return {present:0, src:'none', target:0, palm:[0,0,0], prevPalm:null, vel:[0,0,0],
+    tips:[[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]], pinch:0, open:1, fist:0, pinchPos:[0,0,0],
+    raw:null, lastSeen:-1e9, snap:true};
+}
+const hands = [newHand(), newHand()];
+let simTime = 0;
+
+// world position of a point at normalized screen coords (sx,sy in 0..1, y down) at world depth z
+function screenToWorld(sx, sy, z){
+  const aspect = canvas.width/canvas.height, D = CAM_Z - z;
+  return [(sx*2-1)*TAN_H*aspect*D, -(sy*2-1)*TAN_H*D, z];
+}
+function worldToUV(p){
+  const aspect = canvas.width/canvas.height, z = CAM_Z - p[2];
+  return [p[0]/(TAN_H*aspect*z)*0.5+0.5, p[1]/(TAN_H*z)*0.5+0.5];
+}
+
+// landmarks (21 MediaPipe points, normalized to video) -> hand targets
+const TIP_IDX = [4,8,12,16,20];
+function applyLandmarks(h, lm, va){
+  const D3 = (a,b)=>Math.hypot((a.x-b.x)*va, a.y-b.y, (a.z-b.z)*va);
+  const scale = D3(lm[0], lm[9]) || 0.1;
+  const zc = remap(scale, 0.10, 0.40, -0.9, 1.05);
+  const W = p => screenToWorld(1-p.x, p.y, zc - p.z*va*2.0);
+  const palm = V.mul([0,5,9,13,17].reduce((s,i)=>V.add(s,W(lm[i])),[0,0,0]), 1/5);
+  const tips = TIP_IDX.map(i=>W(lm[i]));
+  const tipD = [8,12,16,20].map(i=>D3(lm[i], lm[0])/scale);
+  const avg = tipD.reduce((a,b)=>a+b,0)/4;
+  const fist = 1 - sstep(1.02, 1.38, avg);
+  const pinchR = D3(lm[4], lm[8])/scale;
+  const pinch = (1 - sstep(0.22, 0.48, pinchR)) * (1 - fist);
+  const open = sstep(1.45, 1.85, avg) * (1 - pinch);
+  h.raw = {palm, tips, pinch, open, fist};
+}
+
+// pointer / touch virtual hands
+const pointers = new Map();
+let lastPointer = -1e9;
+function pointerHand(slot, x, y, pressed, fist){
+  const p = screenToWorld(x, y, 0.35);
+  const t = simTime, r = pressed ? 0.045 : 0.13;
+  const tips = [0,1,2,3,4].map(i=>{ const a = t*1.6 + i*1.2566; return V.add(p, [Math.cos(a)*r, Math.sin(a)*r, Math.sin(a*1.3)*0.04]); });
+  hands[slot].raw = {palm:p, tips, pinch: pressed && !fist ? 1 : 0, open: pressed||fist ? 0 : 0.65, fist: fist?1:0};
+  hands[slot].src = 'pointer'; hands[slot].lastSeen = performance.now();
+}
+canvas.addEventListener('contextmenu', e=>e.preventDefault());
+canvas.addEventListener('pointerdown', e=>{ canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, {x:e.clientX/innerWidth, y:e.clientY/innerHeight, down:true, btn:e.button, type:e.pointerType, shift:e.shiftKey}); lastPointer=performance.now(); });
+canvas.addEventListener('pointermove', e=>{ const p = pointers.get(e.pointerId) || {down:false, btn:0, type:e.pointerType}; p.x=e.clientX/innerWidth; p.y=e.clientY/innerHeight; p.shift=e.shiftKey; p.type=e.pointerType; pointers.set(e.pointerId,p); lastPointer=performance.now(); });
+const pUp = e=>{ const p = pointers.get(e.pointerId); if(!p) return; if(p.type==='mouse'){ p.down=false; } else pointers.delete(e.pointerId); };
+canvas.addEventListener('pointerup', pUp); canvas.addEventListener('pointercancel', pUp);
+canvas.addEventListener('pointerleave', e=>{ if(e.pointerType==='mouse') pointers.delete(e.pointerId); });
+
+function feedPointers(){
+  const now = performance.now();
+  const list = [...pointers.values()].filter(p => p.type!=='mouse' || now-lastPointer < 4000);
+  list.slice(0,2).forEach((p,i)=>{
+    const slot = list.length===1 ? 1 : i;
+    if(hands[slot].src==='camera' && now-hands[slot].lastSeen < 200) return;
+    pointerHand(slot, p.x, p.y, p.down && p.btn!==2, (p.down && p.btn===2) || (p.down && p.shift));
+  });
+}
+
+// idle autopilot: a phantom hand that keeps the organism alive
+let lastInput = -1e9;
+function feedPhantom(){
+  const t = simTime;
+  const palm = [0.95*Math.sin(t*0.23), 0.55*Math.sin(t*0.31+1.0), 0.25*Math.sin(t*0.17)];
+  const pinch = sstep(0.55, 0.95, Math.sin(t*0.19+2.0));
+  const fist = sstep(0.7, 0.98, Math.sin(t*0.13+4.0)) * (1-pinch);
+  const r = 0.14 - pinch*0.1;
+  const tips = [0,1,2,3,4].map(i=>{ const a=t*1.2+i*1.2566; return V.add(palm,[Math.cos(a)*r, Math.sin(a)*r, 0]); });
+  hands[1].raw = {palm, tips, pinch, open: (1-pinch)*(1-fist)*0.8, fist};
+  hands[1].src = 'phantom';
+}
+
+function updateHands(dt){
+  const now = performance.now();
+  const anyReal = hands.some(h => (h.src==='camera' || h.src==='pointer') && now-h.lastSeen < 300);
+  if(anyReal) lastInput = now;
+  const idle = now - lastInput > 5000;
+  if(idle) feedPhantom();
+  hands.forEach((h,i)=>{
+    const live = (h.src==='camera'||h.src==='pointer') ? now-h.lastSeen < 250 : (h.src==='phantom' && idle && i===1);
+    const targetPresence = live ? (h.src==='phantom' ? 0.75 : 1) : 0;
+    h.present += (targetPresence - h.present) * Math.min(1, dt*(live?7:3));
+    if(!live && h.present < 0.02){ h.snap = true; h.prevPalm = null; if(h.src==='phantom' && !idle) h.src='none'; }
+    if(!h.raw) return;
+    const a = h.snap ? 1 : Math.min(1, dt*22);
+    h.palm = V.lerp(h.palm, h.raw.palm, a);
+    h.tips = h.tips.map((t,k)=>V.lerp(t, h.raw.tips[k], a));
+    const g = Math.min(1, dt*12);
+    h.pinch += (h.raw.pinch - h.pinch)*g; h.open += (h.raw.open - h.open)*g; h.fist += (h.raw.fist - h.fist)*g;
+    h.pinchPos = V.lerp(h.tips[0], h.tips[1], 0.5);
+    if(h.prevPalm && dt>0){ const v = V.mul(V.sub(h.palm, h.prevPalm), 1/dt); h.vel = V.lerp(h.vel, v, 0.35); }
+    else h.vel = [0,0,0];
+    const sp = V.len(h.vel); if(sp > 8) h.vel = V.mul(h.vel, 8/sp);
+    h.prevPalm = h.palm.slice(); h.snap = false;
+  });
+}
+
+/* ------------------------- the organism ------------------------- */
+const core = {pos:[0,0,0], vel:[0,0,0], scale:1, scaleT:1, grab:-1, off:[0,0,0], two:null};
+function updateCore(dt){
+  const act = hands.map(h => h.present > 0.5 && h.pinch > 0.6);
+  let target = [0,0,0], k = 0.5, c = 1.2;
+  if(act[0] && act[1]){
+    const d = V.dist(hands[0].pinchPos, hands[1].pinchPos);
+    if(!core.two) core.two = {d0:Math.max(d,0.1), s0:core.scale};
+    core.scaleT = clamp(core.two.s0 * d/core.two.d0, 0.45, 2.3);
+    target = V.lerp(hands[0].pinchPos, hands[1].pinchPos, 0.5); k = 14; c = 6; core.grab = -1;
+  } else {
+    if(core.two){ core.two = null; }
+    if(core.grab >= 0 && !act[core.grab]) core.grab = -1;
+    if(core.grab < 0){
+      for(let i=0;i<2;i++) if(act[i] && V.dist(hands[i].pinchPos, core.pos) < 0.5*core.scale + 0.32){ core.grab = i; core.off = V.sub(core.pos, hands[i].pinchPos); break; }
+    }
+    if(core.grab >= 0){ core.off = V.mul(core.off, Math.exp(-dt*2)); target = V.add(hands[core.grab].pinchPos, core.off); k = 40; c = 10; }
+    core.scaleT += (1 - core.scaleT) * Math.min(1, dt*0.25);
+  }
+  const acc = V.sub(V.mul(V.sub(target, core.pos), k), V.mul(core.vel, c));
+  core.vel = V.add(core.vel, V.mul(acc, dt));
+  core.pos = V.add(core.pos, V.mul(core.vel, dt));
+  core.pos = core.pos.map((x,i)=>clamp(x, -2.2, i===2 ? 1.2 : 2.2));
+  core.scale += (core.scaleT - core.scale) * Math.min(1, dt*5);
+}
+
+const blobBuf = new Float32Array(MAXB*4), blobK = new Float32Array(MAXB);
+let blobN = 0; const bound = [0,0,0,1];
+function buildBlobs(){
+  blobN = 0;
+  const push = (p, r, k) => { if(blobN>=MAXB || r < 0.004) return; blobBuf.set([p[0],p[1],p[2],r], blobN*4); blobK[blobN] = k; blobN++; };
+  const t = simTime, s = core.scale;
+  // four orbiting lobes give the core a living, dividing feel
+  const lobes = [[0.30,0.0],[0.25,2.1],[0.21,4.2],[0.18,1.0]];
+  lobes.forEach(([r,ph],i)=>{
+    const a = t*(0.21+i*0.07)+ph, b = t*(0.17+i*0.05)+ph*1.7, dd = (i===0?0.06:0.24)*s;
+    const off = [Math.cos(a)*Math.cos(b)*dd, Math.sin(b)*dd*0.8, Math.sin(a)*Math.cos(b)*dd];
+    push(V.add(core.pos, off), r*s*(1+0.07*Math.sin(t*1.15+i*1.9)), 0.34*s);
+  });
+  hands.forEach(h=>{
+    if(h.present < 0.02) return;
+    const pr = h.present;
+    // pseudopod: the organism reaches toward your index finger
+    const dc = V.dist(h.tips[1], core.pos);
+    const reach = sstep(1.5, 0.45, dc) * pr;
+    if(reach > 0.02) push(V.lerp(core.pos, h.tips[1], 0.52), (0.07 + 0.06*h.pinch)*reach*Math.max(0.7,s), 0.32);
+    push(h.palm, 0.085*pr*(1-0.4*h.fist), 0.22);
+    h.tips.forEach((tp,i)=>push(tp, (i<2 ? 0.05+0.02*h.pinch : 0.042)*pr, 0.13));
+  });
+  let mn=[1e9,1e9,1e9], mx=[-1e9,-1e9,-1e9];
+  for(let i=0;i<blobN;i++){ const r = blobBuf[i*4+3]+0.15; for(let j=0;j<3;j++){ mn[j]=Math.min(mn[j], blobBuf[i*4+j]-r); mx[j]=Math.max(mx[j], blobBuf[i*4+j]+r); } }
+  for(let j=0;j<3;j++) bound[j]=(mn[j]+mx[j])/2;
+  bound[3] = Math.hypot(mx[0]-mn[0], mx[1]-mn[1], mx[2]-mn[2])/2;
+}
+
+/* ------------------------- uniform packs ------------------------- */
+const uTips = new Float32Array(40), uPalm = new Float32Array(8), uHVel = new Float32Array(8),
+      uGest = new Float32Array(8), uPinch = new Float32Array(8), uLens = new Float32Array(8), uLensP = new Float32Array(8);
+function packHands(){
+  hands.forEach((h,i)=>{
+    const pr = h.present;
+    h.tips.forEach((t,k)=>uTips.set([t[0],t[1],t[2], pr], (i*5+k)*4));
+    uPalm.set([...h.palm, pr], i*4);
+    uHVel.set([...h.vel, V.len(h.vel)], i*4);
+    uGest.set([h.pinch, h.open, h.fist, 0], i*4);
+    uPinch.set([...h.pinchPos, h.pinch*pr], i*4);
+    const uv = worldToUV(h.palm), puv = worldToUV(h.pinchPos);
+    const luv = h.pinch > 0.5 ? puv : uv;
+    uLens.set([luv[0], luv[1], h.open, h.pinch], i*4);
+    uLensP.set([pr, h.fist, 0, 0], i*4);
+  });
+}
+
+/* ------------------------- frame ------------------------- */
+let last = performance.now(), frameNo = 0, fpsAcc = 0, fpsN = 0, slowT = 0, fastT = 0, hue = 0;
+function frame(now){
+  const dt = Math.min(Math.max((now-last)/1000, 0), 1/30);
+  const rawDt = (now-last)/1000; last = now; simTime += dt; frameNo++;
+  trackHands(now);
+  feedPointers();
+  updateHands(dt); updateCore(dt); buildBlobs(); packHands(); updatePalette(dt);
+  adapt(rawDt);
+  const aspect = canvas.width/canvas.height;
+  const N = simW*simW;
+
+  // 1. particle simulation
+  {
+    const pr = P.sim; gl.useProgram(pr.p); bindTarget(simB); gl.disable(gl.BLEND);
+    bindTex(0, simA.texs[0], pr.u.uPos); bindTex(1, simA.texs[1], pr.u.uVel);
+    gl.uniform1f(pr.u.uTime, simTime); gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uInit, simInit?1:0);
+    gl.uniform1ui(pr.u.uFrame, frameNo>>>0);
+    gl.uniform1f(pr.u.uFlow, 0.55); gl.uniform1f(pr.u.uBridge, 1.0);
+    gl.uniform4fv(pr.u.uTips, uTips); gl.uniform4fv(pr.u.uPalm, uPalm); gl.uniform4fv(pr.u.uHVel, uHVel);
+    gl.uniform4fv(pr.u.uGest, uGest); gl.uniform4fv(pr.u.uPinch, uPinch);
+    gl.uniform4fv(pr.u.uBlobs, blobBuf); gl.uniform1fv(pr.u.uBlobK, blobK); gl.uniform1i(pr.u.uBlobN, blobN);
+    gl.uniform3fv(pr.u.uPal, palNow);
+    tri(); simInit = false; [simA, simB] = [simB, simA];
+  }
+  // 2. organism raymarch
+  {
+    const pr = P.rm; gl.useProgram(pr.p); bindTarget(sceneT);
+    gl.uniform1f(pr.u.uTime, simTime); gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uEnvGain, 1.0);
+    gl.uniform3f(pr.u.uCam, 0, 0, CAM_Z); gl.uniform1f(pr.u.uTanH, TAN_H);
+    gl.uniform4fv(pr.u.uBound, bound); gl.uniform1i(pr.u.uSteps, Q.steps);
+    gl.uniform4fv(pr.u.uPinch, uPinch); gl.uniform3fv(pr.u.uCore, core.pos);
+    gl.uniform4fv(pr.u.uBlobs, blobBuf); gl.uniform1fv(pr.u.uBlobK, blobK); gl.uniform1i(pr.u.uBlobN, blobN);
+    gl.uniform3fv(pr.u.uPal, palNow);
+    tri();
+  }
+  // 3. trail feedback
+  hue += dt*0.12;
+  {
+    const pr = P.trail; gl.useProgram(pr.p); bindTarget(trailB);
+    bindTex(0, trailA.texs[0], pr.u.uPrev);
+    gl.uniform1f(pr.u.uDecay, 0.86); gl.uniform1f(pr.u.uTime, simTime); gl.uniform1f(pr.u.uHue, dt*0.9);
+    gl.uniform1f(pr.u.uAspect, aspect); gl.uniform4fv(pr.u.uLens, uLens); gl.uniform4fv(pr.u.uLensP, uLensP);
+    tri();
+  }
+  // 4. particles (additive, depth-tested against the organism in-shader)
+  {
+    const shards = style === 'Shards';
+    const pr = shards ? P.shard : P.part; gl.useProgram(pr.p);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    bindTex(0, simA.texs[0], pr.u.uPos); bindTex(1, simA.texs[1], pr.u.uVel); bindTex(2, sceneT.texs[0], pr.u.uScene);
+    gl.uniform1i(pr.u.uSimW, simW); gl.uniform3f(pr.u.uCam, 0, 0, CAM_Z);
+    gl.uniform1f(pr.u.uTanH, TAN_H); gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uResY, trailB.h);
+    gl.uniform1f(pr.u.uSize, (shards ? 0.0085 : 0.0075)*Math.pow(65536/N, 0.3)); gl.uniform1f(pr.u.uTime, simTime);
+    gl.uniform2f(pr.u.uRes, trailB.w, trailB.h); gl.uniform1f(pr.u.uIntensity, (shards ? 0.17 : 0.55)*Math.pow(65536/N, 0.62));
+    gl.uniform3fv(pr.u.uPal, palNow);
+    gl.drawArrays(shards ? gl.TRIANGLES : gl.POINTS, 0, shards ? N*3 : N);
+    gl.disable(gl.BLEND);
+  }
+  [trailA, trailB] = [trailB, trailA]; // trailA now holds this frame
+  // 5. bloom
+  {
+    const pd = P.down; gl.useProgram(pd.p);
+    for(let i=0;i<mips.length;i++){
+      bindTarget(mips[i]);
+      if(i===0){ bindTex(1, sceneT.texs[0], pd.u.uScene); bindTex(2, trailA.texs[0], pd.u.uTrail); gl.uniform1i(pd.u.uFirst, 1); gl.uniform2f(pd.u.uTexel, 1/trailA.w, 1/trailA.h); bindTex(0, sceneT.texs[0], pd.u.uSrc); }
+      else { gl.uniform1i(pd.u.uFirst, 0); bindTex(0, mips[i-1].texs[0], pd.u.uSrc); gl.uniform2f(pd.u.uTexel, 1/mips[i-1].w, 1/mips[i-1].h); }
+      tri();
+    }
+    const pu = P.up; gl.useProgram(pu.p); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    for(let i=mips.length-1;i>0;i--){
+      bindTarget(mips[i-1]); bindTex(0, mips[i].texs[0], pu.u.uSrc); gl.uniform2f(pu.u.uTexel, 1/mips[i].w, 1/mips[i].h); tri();
+    }
+    gl.disable(gl.BLEND);
+  }
+  // 6. final composite
+  {
+    const pr = P.fin; gl.useProgram(pr.p); bindTarget(null);
+    bindTex(0, sceneT.texs[0], pr.u.uScene); bindTex(1, trailA.texs[0], pr.u.uTrail); bindTex(2, mips[0].texs[0], pr.u.uBloom);
+    gl.uniform4fv(pr.u.uLens, uLens); gl.uniform4fv(pr.u.uLensP, uLensP);
+    gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uTime, simTime);
+    gl.uniform1f(pr.u.uBloomK, 0.13); gl.uniform1f(pr.u.uExposure, 0.95);
+    tri();
+  }
+  fpsAcc += rawDt; fpsN++;
+  if(fpsAcc > 0.5){ $('fps').textContent = Math.round(fpsN/fpsAcc)+' fps · '+(N>=1e6?(N/1e6).toFixed(2)+'M':Math.round(N/1000)+'k')+' particles · rm '+Math.round(rmScale*100)+'%'; fpsAcc=0; fpsN=0; }
+  requestAnimationFrame(frame);
+}
+
+// adaptive raymarch resolution keeps the frame rate up
+let rmLock = 0;
+function adapt(rawDt){
+  if(rawDt > 0.5 || rmLock) return;
+  if(rawDt > 1/40){ slowT += rawDt; fastT = 0; } else if(rawDt < 1/58){ fastT += rawDt; slowT = 0; }
+  if(slowT > 1.0 && rmScale > 0.22){ rmScale = Math.max(0.22, rmScale*0.85); buildScene(); slowT = 0; }
+  if(fastT > 3.0 && rmScale < Q.rm){ rmScale = Math.min(Q.rm, rmScale*1.08); buildScene(); fastT = 0; }
+}
+
+/* ------------------------- hand tracking ------------------------- */
+const video = $('cam');
+let landmarker = null, lastVideoTime = -1, trackState = 'off';
+function setStatus(text, cls){ const s=$('status'); s.className='glass '+(cls||''); s.querySelector('span').textContent=text; }
+async function startCamera(){
+  setStatus('requesting camera…','warn');
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user', width:{ideal:1280}, height:{ideal:720}}, audio:false});
+    video.srcObject = stream; await video.play();
+  }catch(err){
+    console.warn(err); setStatus('camera unavailable · mouse/touch mode','warn'); return;
+  }
+  setStatus('loading hand tracker…','warn');
+  try{
+    const mp = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+    const files = await mp.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const opts = d => ({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate:d},
+      runningMode:'VIDEO', numHands:2, minHandDetectionConfidence:0.55, minHandPresenceConfidence:0.5, minTrackingConfidence:0.5});
+    try{ landmarker = await mp.HandLandmarker.createFromOptions(files, opts('GPU')); }
+    catch(e){ console.warn('GPU delegate failed, using CPU', e); landmarker = await mp.HandLandmarker.createFromOptions(files, opts('CPU')); }
+    trackState = 'on'; setStatus('show your hands','live');
+  }catch(err){
+    console.warn(err); setStatus('hand tracker failed to load · mouse/touch mode','warn');
+  }
+}
+let lastCount = -1;
+function trackHands(now){
+  if(!landmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  let res; try{ res = landmarker.detectForVideo(video, now); }catch(e){ return; }
+  ingest(res, video.videoWidth/video.videoHeight || 16/9);
+}
+function ingest(res, va){
+  const lms = res.landmarks || [], hd = res.handedness || res.handednesses || [];
+  const seen = [false,false];
+  lms.forEach((lm,i)=>{
+    const label = hd[i]?.[0]?.categoryName || (i ? 'Right' : 'Left');
+    let slot = label === 'Left' ? 0 : 1;
+    if(seen[slot]) slot = 1-slot; if(seen[slot]) return;
+    seen[slot] = true;
+    const h = hands[slot];
+    if(h.src !== 'camera'){ h.snap = true; }
+    applyLandmarks(h, lm, va); h.src = 'camera'; h.lastSeen = performance.now();
+  });
+  const n = seen.filter(Boolean).length;
+  if(n !== lastCount && trackState==='on'){ lastCount = n; setStatus(n ? (n===2?'two hands':'one hand')+' · tracking' : 'show your hands', 'live'); }
+}
+
+/* ------------------------- UI ------------------------- */
+let toastTimer = 0;
+function toast(t){ setStatus(t, $('status').className.includes('live')?'live':''); clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ lastCount=-1; if(trackState==='on') setStatus('tracking','live'); }, 1800); }
+function begin(withCam){
+  $('intro').classList.add('gone'); $('hud').classList.remove('hidden');
+  setTimeout(()=>$('legend').classList.add('fade'), 14000);
+  lastInput = performance.now();
+  if(withCam) startCamera(); else setStatus('mouse: hover stirs · click pinch/grab · right-click fist','');
+}
+$('goCam').onclick = ()=>begin(true);
+$('goMouse').onclick = ()=>begin(false);
+$('bQual').onclick = ()=>{ setQuality(QNAMES[(QNAMES.indexOf(qName)+1)%QNAMES.length]); };
+$('bPal').onclick = ()=>nextPalette(true);
+$('bShape').onclick = ()=>{ style = style==='Shards' ? 'Glow' : 'Shards'; $('bShape').textContent = style; toast('Particles · '+(style==='Shards'?'tumbling shards':'soft glow')); };
+$('bGhost').onclick = ()=>video.classList.toggle('on');
+$('bFull').onclick = ()=>{ if(!document.fullscreenElement) document.documentElement.requestFullscreen?.(); else document.exitFullscreen?.(); };
+function setUi(show){ $('hud').classList.toggle('hidden', !show); document.body.classList.toggle('ui-hidden', !show); }
+$('bHide').onclick = ()=>setUi(false);
+$('showUi').onclick = ()=>setUi(true);
+addEventListener('keydown', e=>{
+  const k = e.key.toLowerCase();
+  if(k==='h' && $('intro').classList.contains('gone')) setUi($('hud').classList.contains('hidden'));
+  else if(k==='q') $('bQual').click();
+  else if(k==='p') $('bPal').click();
+  else if(k==='s') $('bShape').click();
+  else if(k==='g') $('bGhost').click();
+  else if(k==='f') $('bFull').click();
+  else if(k==='l') $('legend').classList.toggle('fade');
+});
+canvas.addEventListener('dblclick', ()=>{ if($('intro').classList.contains('gone')) setUi(true); });
+
+// debug / test hook
+window.__morpho = { hands, core, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
+
+requestAnimationFrame(t=>{ last=t; requestAnimationFrame(frame); });
+</script>
+</body>
+</html>
