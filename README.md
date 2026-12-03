@@ -47,6 +47,7 @@ Everything is one `index.html`, no build step.
 - **The cell:** sphere-traced signed-distance fields every frame. The membrane is a glass shell (smooth-union lobes plus your hand blobs, gyroid ripples, thin-film iridescence, bioluminescent veins). Each ray refracts through it and marches the interior: opaque organs (beating heart with folded cristae, swirling nucleus, six sun-tracking chloroplasts) plus volumetric stomach acid and vessels with peristaltic pulses.
 - **Particles:** 65k to 1M particles simulated on the GPU (float textures, ping-pong, multiple render targets), each carrying a metabolic state: food, swallowed, energy in transit, spore. Colour is arranged by place in slowly turning bands, so overlapping particles keep their hue instead of adding up to white, and a sparse plankton layer of soft, vivid, twinkling glows rides the same currents. Food is drawn as tiny tumbling 3D triangles whose flat faces flash in the light; energy and spores are glowing points. Particle-state counts are read back asynchronously from the GPU to drive the cell's hunger, energy, growth and heartbeat.
 - **Anti-aliasing:** coverage-blended silhouettes in the ray tracer, jittered temporal supersampling of the ray-traced scene, analytic edge smoothing on every shard, and a final FXAA pass that leaves lone bright pixels (particles) untouched so the swarm stays crisp.
+- **Clarity:** particles passing in front of any cell fade to a whisper (a clear view that follows each cell), distant particles recede with atmospheric depth, and bloom uses a soft threshold so only bright things glow.
 - **Post:** hue-drifting feedback trails, physically styled mip-chain bloom, hand-driven screen-space lensing, chromatic aberration, ACES tone mapping and grain.
 - **Mycelial web:** a physarum (slime-mold) agent simulation: each agent senses a trail field with three sensors, steers toward the strongest signal of trail and food scent, and deposits; the field diffuses and decays. Rendered on a plane behind the cell, so it is seen directly and refracted through the membrane, and it feeds back into the particle simulation as streaming currents.
 - **Hands:** MediaPipe Hand Landmarker (runs locally in your browser; camera frames never leave your device). Depth is estimated from apparent hand size.
@@ -65,7 +66,8 @@ The newest version is always the live one. Earlier versions are archived and sti
 - [v4 · mycelial web](https://jameskeithharwood.com/sentinel-morphogen/v4/): the cell grows a slime-mold nervous system that farms food for it; Lite mode and touch controls for phones
 - [v5 · lineage](https://jameskeithharwood.com/sentinel-morphogen/v5/): cells divide and pass on mutated traits; tend a family of up to four
 - [v5.1 · brilliance](https://jameskeithharwood.com/sentinel-morphogen/v5-1/): the particle swarm restored to full sparkle (anti-aliasing no longer blurs particles)
-- **v5.2 · plankton colour** (current): a vivid glowing plankton cloud, colour arranged in slowly turning bands so the swarm reads as coloured streams instead of white, and colour-preserving tone mapping
+- [v5.2 · plankton colour](https://jameskeithharwood.com/sentinel-morphogen/v5-2/): a vivid glowing plankton cloud, colour arranged in slowly turning bands so the swarm reads as coloured streams instead of white, and colour-preserving tone mapping
+- **v5.3 · clear view** (current): no more fog: bloom lifts only bright things, particles passing in front of a cell fade so you see it clearly, distant particles recede with depth, shorter trails
 
 ## Roadmap
 

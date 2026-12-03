@@ -589,6 +589,18 @@ uniform vec3 uCam;
 uniform float uTanH, uAspect, uResY, uSize, uTime, uCloud;
 out vec3 vCol; out float vA; out float vDist; out float vSoft;
 ${COMMON}
+uniform vec4 uCellScr[4];   // per cell: screen uv, screen radius, depth of its front face
+uniform float uFocusZ;
+float clearView(vec4 clip, float zc){
+  vec2 uv = clip.xy/clip.w*0.5 + 0.5;
+  float f = mix(1.0, 0.4, smoothstep(uFocusZ + 0.2, uFocusZ + 1.8, zc));   // atmospheric depth: far particles recede
+  for(int i=0;i<4;i++){
+    vec4 c = uCellScr[i]; if(c.z <= 0.0 || zc > c.w) continue;
+    float d = length((uv - c.xy)*vec2(uAspect, 1.0));
+    f = min(f, mix(0.18, 1.0, smoothstep(c.z*0.7, c.z*1.4, d)));
+  }
+  return f;
+}
 vec3 hsv(float h, float s, float v){ vec3 k = clamp(abs(fract(h + vec3(0.0, 2.0/3.0, 1.0/3.0))*6.0 - 3.0) - 1.0, 0.0, 1.0); return v*mix(vec3(1.0), k, s); }
 void main(){
   ivec2 ij = ivec2(gl_VertexID % uSimW, gl_VertexID / uSimW);
@@ -618,6 +630,7 @@ void main(){
     vCol = pal(seed*0.38 + sp*0.11 + length(P.xyz)*0.16 + uTime*0.02 + 0.5) * (0.35 + sp*0.5 + 1.0*step(0.985,seed));
     vA = smoothstep(0.0, 1.5, P.w) * smoothstep(0.3, 1.0, z);
   }
+  if(st < 0.5 || st > 2.5) vA *= clearView(gl_Position, z);
   vDist = length(view);
 }`;
 const PART_FS = `#version 300 es
@@ -645,6 +658,18 @@ uniform vec3 uCam;
 uniform float uTanH, uAspect, uResY, uSize, uTime;
 out vec3 vCol; out float vA; out float vDist; out vec3 vN; out vec3 vView; out vec3 vBary; out float vPx;
 ${COMMON}
+uniform vec4 uCellScr[4];   // per cell: screen uv, screen radius, depth of its front face
+uniform float uFocusZ;
+float clearView(vec4 clip, float zc){
+  vec2 uv = clip.xy/clip.w*0.5 + 0.5;
+  float f = mix(1.0, 0.4, smoothstep(uFocusZ + 0.2, uFocusZ + 1.8, zc));   // atmospheric depth: far particles recede
+  for(int i=0;i<4;i++){
+    vec4 c = uCellScr[i]; if(c.z <= 0.0 || zc > c.w) continue;
+    float d = length((uv - c.xy)*vec2(uAspect, 1.0));
+    f = min(f, mix(0.18, 1.0, smoothstep(c.z*0.7, c.z*1.4, d)));
+  }
+  return f;
+}
 mat3 rotAxis(vec3 a, float t){
   float s=sin(t), c=cos(t), oc=1.0-c;
   return mat3(oc*a.x*a.x+c, oc*a.x*a.y+a.z*s, oc*a.z*a.x-a.y*s,
@@ -679,6 +704,7 @@ void main(){
   vCol = max(mix(vec3(dot(vCol, vec3(0.299,0.587,0.114))), vCol, 1.55), 0.0);
   vA = smoothstep(0.0, 0.8, P.w) * smoothstep(0.3, 1.0, z0);
   if(st > 0.5){ vCol = mix(vCol, vec3(0.3,1.0,0.5), 0.6)*0.22; vA = 1.0; }
+  else vA *= clearView(gl_Position, z0);
   vDist = length(c0);
 }`;
 const SHARD_FS = `#version 300 es
@@ -868,7 +894,7 @@ void main(){
   vec3 g=S(uv+t*vec2(-2,-2)), h=S(uv+t*vec2(0,-2)), i=S(uv+t*vec2(2,-2));
   vec3 j=S(uv+t*vec2(-1,1)), k=S(uv+t*vec2(1,1)), l=S(uv+t*vec2(-1,-1)), m=S(uv+t*vec2(1,-1));
   vec3 col = e*0.125 + (a+c+g+i)*0.03125 + (b+d+f+h)*0.0625 + (j+k+l+m)*0.125;
-  if(uFirst==1) col = min(col, vec3(40.0));
+  if(uFirst==1){ col = min(col, vec3(40.0)); float l = max(col.r, max(col.g, col.b)); col *= smoothstep(0.18, 0.7, l); }
   o = vec4(col, 1.0);
 }`;
 const UP_FS = `#version 300 es
@@ -1481,6 +1507,7 @@ function packHands(){
 }
 
 const dbg = {noParts:false};
+const cellScr = new Float32Array(16);
 const halton = (i, b)=>{ let f = 1, r = 0; while(i > 0){ f /= b; r += f*(i % b); i = Math.floor(i/b); } return r; };
 /* ------------------------- frame ------------------------- */
 let last = performance.now(), frameNo = 0, fpsAcc = 0, fpsN = 0, slowT = 0, fastT = 0, hue = 0;
@@ -1539,11 +1566,17 @@ function frame(now){
   {
     const pr = P.trail; gl.useProgram(pr.p); bindTarget(trailB);
     bindTex(0, trailA.texs[0], pr.u.uPrev);
-    gl.uniform1f(pr.u.uDecay, 0.86); gl.uniform1f(pr.u.uTime, simTime); gl.uniform1f(pr.u.uHue, dt*0.9);
+    gl.uniform1f(pr.u.uDecay, 0.8); gl.uniform1f(pr.u.uTime, simTime); gl.uniform1f(pr.u.uHue, dt*0.9);
     gl.uniform1f(pr.u.uAspect, aspect); gl.uniform4fv(pr.u.uLens, uLens); gl.uniform4fv(pr.u.uLensP, uLensP);
     tri();
   }
   // 4. particles (additive, depth-tested against the organism in-shader)
+  for(let i=0;i<MAXC;i++){
+    const c = cells[i];
+    if(!c){ cellScr.set([0,0,-1,0], i*4); continue; }
+    const z = camZ - c.pos[2], uv = worldToUV(c.pos), rw = 0.4*c.bs;
+    cellScr.set([uv[0], uv[1], rw/(TAN_H*Math.max(z,0.2))*0.5, z - rw*0.6], i*4);
+  }
   {
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
     for(const shards of (dbg.noParts ? [] : [true, false])){
@@ -1553,7 +1586,7 @@ function frame(now){
       gl.uniform1f(pr.u.uTanH, TAN_H); gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uResY, trailB.h);
       gl.uniform1f(pr.u.uSize, (shards ? 0.0085 : 0.0075)*Math.pow(65536/N, 0.3)); gl.uniform1f(pr.u.uTime, simTime);
       gl.uniform2f(pr.u.uRes, trailB.w, trailB.h); gl.uniform1f(pr.u.uIntensity, (shards ? 0.08 : 0.8)*Math.pow(65536/N, 0.62)*partGain);
-      gl.uniform3fv(pr.u.uPal, palNow); gl.uniform1f(pr.u.uCloud, cloudOn ? 1 : 0);
+      gl.uniform3fv(pr.u.uPal, palNow); gl.uniform1f(pr.u.uCloud, cloudOn ? 1 : 0); gl.uniform4fv(pr.u.uCellScr, cellScr); gl.uniform1f(pr.u.uFocusZ, cells[focus] ? camZ - cells[focus].pos[2] : camZ);
       gl.drawArrays(shards ? gl.TRIANGLES : gl.POINTS, 0, shards ? N*3 : N);
     }
     gl.disable(gl.BLEND);
@@ -1580,7 +1613,7 @@ function frame(now){
     bindTex(0, sceneT.texs[0], pr.u.uScene); bindTex(1, trailA.texs[0], pr.u.uTrail); bindTex(2, mips[0].texs[0], pr.u.uBloom);
     gl.uniform4fv(pr.u.uLens, uLens); gl.uniform4fv(pr.u.uLensP, uLensP);
     gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uTime, simTime);
-    gl.uniform1f(pr.u.uBloomK, 0.13); gl.uniform1f(pr.u.uExposure, 0.95);
+    gl.uniform1f(pr.u.uBloomK, 0.16); gl.uniform1f(pr.u.uExposure, 0.95);
     tri();
   }
   {
