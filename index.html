@@ -56,6 +56,10 @@
   #bio b{display:block;height:100%;width:0;border-radius:3px;transition:width .4s}
   #bio b.l{background:linear-gradient(90deg,#ffb347,#fff1b8)} #bio b.s{background:linear-gradient(90deg,#3ddc84,#c8ffb0)}
   #bio b.e{background:linear-gradient(90deg,#a46bff,#ff8bd8)} #bio b.m{background:linear-gradient(90deg,#ff5a3c,#ffb36b)}
+  #mLin{display:flex;align-items:center;gap:5px;margin-top:7px;min-height:12px}
+  #mLin .dot{display:inline-block;width:10px;height:10px;border-radius:50%;box-shadow:0 0 6px rgba(255,255,255,.25)}
+  #mLin .dot.on{outline:1.5px solid rgba(255,255,255,.8);outline-offset:1.5px}
+  #mLin span{margin-left:4px;font-size:10.5px;color:rgba(233,242,255,.55)}
   #mCnt{margin-top:6px;font:10.5px ui-monospace,Menlo,monospace;color:rgba(233,242,255,.4)}
   #legend.fade ~ #bio{opacity:1}
   @media(max-width:640px){ #bio{width:160px;font-size:10px} #bio .row{grid-template-columns:60px 1fr} #legend{bottom:auto;top:52px} }
@@ -99,6 +103,7 @@
     <div class="row"><span>Stomach</span><i><b id="mStom" class="s"></b></i></div>
     <div class="row"><span>Energy</span><i><b id="mEnergy" class="e"></b></i></div>
     <div class="row"><span>Metabolism</span><i><b id="mMetab" class="m"></b></i></div>
+    <div id="mLin"></div>
     <div id="mCnt"></div>
   </div>
   <div id="fps"></div>
@@ -136,11 +141,11 @@ if(!gl.getExtension('EXT_color_buffer_float')) fatal('This device cannot render 
 
 const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && innerWidth<1100);
 const QUALITY = {
-  Lite:  {sim:192,  rm:0.28, p:0.55, dpr:1.0,  steps:48,  agents:160, net:320},
-  Low:   {sim:256,  rm:0.34, p:0.65, dpr:1.0,  steps:64,  agents:224, net:448},
-  Med:   {sim:384,  rm:0.45, p:0.85, dpr:1.25, steps:80,  agents:320, net:512},
-  High:  {sim:512,  rm:0.55, p:1.0,  dpr:1.5,  steps:96,  agents:384, net:768},
-  Ultra: {sim:1024, rm:0.70, p:1.0,  dpr:2.0,  steps:110, agents:640, net:1024},
+  Lite:  {sim:192,  rm:0.28, p:0.55, dpr:1.0,  steps:48,  agents:160, net:320, cells:2},
+  Low:   {sim:256,  rm:0.34, p:0.65, dpr:1.0,  steps:64,  agents:224, net:448, cells:3},
+  Med:   {sim:384,  rm:0.45, p:0.85, dpr:1.25, steps:80,  agents:320, net:512, cells:4},
+  High:  {sim:512,  rm:0.55, p:1.0,  dpr:1.5,  steps:96,  agents:384, net:768, cells:4},
+  Ultra: {sim:1024, rm:0.70, p:1.0,  dpr:2.0,  steps:110, agents:640, net:1024, cells:4},
 };
 const QNAMES = Object.keys(QUALITY);
 // pick a starting mode from the device: phones start light, strong desktop GPUs start high
@@ -159,7 +164,7 @@ const CAM_Z = 3.2, TAN_H = Math.tan(22.5*Math.PI/180);
 const ZOOM_MIN = 1.5, ZOOM_MAX = 11;
 let camZ = CAM_Z, camZT = CAM_Z;   // camera distance (zoom)
 function fitZoom(){ const a = innerWidth/innerHeight; return CAM_Z*Math.pow(clamp(1/a, 1, 2), 0.75); }
-const MAXB = 20;
+const MAXB = 24;
 
 /* ---------------------------- GLSL ---------------------------- */
 const TRI_VS = `#version 300 es
@@ -218,15 +223,14 @@ precision highp int;
 in vec2 vUv;
 uniform sampler2D uPos, uVel;
 uniform float uTime, uDt, uInit, uFlow, uBridge;
-uniform float uEat, uDigest, uTransit;
+uniform float uTransit;
 uniform uint uFrame;
 uniform vec4 uTips[10];
 uniform vec4 uPalm[2];
 uniform vec4 uHVel[2];
 uniform vec4 uGest[2];   // pinch, open, fist
 uniform vec4 uPinch[2];  // xyz, amount
-uniform vec4 uStom, uHeart;
-uniform vec3 uPore, uCoreP;
+uniform vec4 uCells[4], uStomA[4], uHeartA[4], uPoreA[4], uEatDig[4];
 uniform sampler2D uNet;
 uniform float uNetR, uNetZ;
 layout(location=0) out vec4 oPos;
@@ -243,10 +247,10 @@ vec3 curl(vec3 p){
   vec3 x0=pot(p-dx), x1=pot(p+dx), y0=pot(p-dy), y1=pot(p+dy), z0=pot(p-dz), z1=pot(p+dz);
   return vec3((y1.z-y0.z)-(z1.y-z0.y), (z1.x-z0.x)-(x1.z-x0.z), (x1.y-x0.y)-(y1.x-y0.x))/(2.*e);
 }
-float sdCore(vec3 p){
-  float d = 1e3; int n = min(uBlobN, 4);
-  for(int i=0;i<4;i++){ if(i>=n) break; vec4 b=uBlobs[i]; d = smin(d, length(p-b.xyz)-b.w, uBlobK[i]); }
-  return d;
+int nearestCell(vec3 p, out float dist){
+  int best = -1; dist = 1e9;
+  for(int i=0;i<4;i++){ vec4 c = uCells[i]; if(c.w < 0.001) continue; float d = length(p - c.xyz) - c.w; if(d < dist){ dist = d; best = i; } }
+  return best;
 }
 vec3 bgrad(vec3 p){
   const vec2 k=vec2(1,-1)*0.03;
@@ -289,12 +293,14 @@ void main(){
   if(uInit > 0.5){
     vec3 d = rdir(rnd.xy);
     oPos = vec4(d*(0.55 + pow(rnd.z,0.6)*1.25), 5.0);
-    oVel = vec4(0,0,0, rand3(ij,9u).x*0.998);
+    oVel = vec4(0,0,0, rand3(ij,9u).x*0.2495);       // state 0, cell 0, seed
     return;
   }
   vec4 P = texelFetch(uPos, ij, 0), V = texelFetch(uVel, ij, 0);
   vec3 p=P.xyz, v=V.xyz; float w=P.w;
-  float st = floor(V.w), seed = fract(V.w);
+  // vel.w packs: state (integer part), owning cell (0..3) and a per-particle seed
+  float st = floor(V.w), fr = fract(V.w)*4.0, cidf = floor(fr), seed = fract(fr);
+  int cid = int(cidf);
   float sgn = seed > 0.5 ? 1.0 : -1.0;
   vec3 r2 = rand3(ij, 3u);
   float dt = uDt;
@@ -306,56 +312,60 @@ void main(){
     float cling = exp(-abs(sd)*4.0);
     if(st < 0.5){
       w = min(w + dt, 50.0);
-      vec3 dc = uCoreP - p; float L = length(dc);
-      f += dc/max(L,1e-3) * 0.35 * uEat * smoothstep(2.6, 0.3, L);     // chemotaxis: a hungry cell draws food
+      float dn; int nc = nearestCell(p, dn);
+      if(nc >= 0){
+        vec3 dc = uCells[nc].xyz - p; float L = length(dc);
+        f += dc/max(L,1e-3) * 0.35 * uEatDig[nc].x * smoothstep(2.6, 0.3, L);   // chemotaxis toward the hungry cell
+        float vein = smoothstep(0.08, 0.9, texture(uNet, p.xy/(2.0*uNetR) + 0.5).r);
+        f += normalize(dc + 1e-4)*vein*1.3;                                     // ride the mycelial veins home
+        f.z += (uNetZ - p.z)*vein*2.2;
+        if(dn < 0.03 && r2.x < uEatDig[nc].x*dt*2.5){ st = 1.0; cidf = float(nc); cid = nc; w = 0.0; v = -g*0.5; }
+      }
       f += -g*sd*0.8*cling + cross(g, normalize(vec3(0.2,1.0,0.1)))*1.0*cling*(seed-0.5);
-      // ride the mycelial veins home: cytoplasmic streaming toward the cell
-      float vein = smoothstep(0.08, 0.9, texture(uNet, p.xy/(2.0*uNetR) + 0.5).r);
-      f += normalize(uCoreP - p + 1e-4)*vein*1.3;
-      f.z += (uNetZ - p.z)*vein*2.2;
-      float sc = sdCore(p);
-      if(sc < 0.03 && r2.x < uEat*dt*2.5){ st = 1.0; w = 0.0; v = -g*0.5; }
     } else {
       w -= dt;
-      f += g*exp(-abs(sd)*3.0)*1.4;                                    // spores drift away from the skin
+      f += g*exp(-abs(sd)*3.0)*1.4;
       if(w <= 0.0){
-        st = 0.0; w = 0.0;                                             // recrystallize into food, in place
+        st = 0.0; w = 0.0;
         int h = r2.y < 0.5 ? 0 : 1;
         if(uPinch[h].w > 0.05 && r2.z < uPinch[h].w*0.35){ p = uPinch[h].xyz + rdir(rnd.yz)*0.06*rnd.x; v = rdir(rnd.zx)*0.6; }
       }
     }
     f += handForces(p, sgn);
-    float Lc = length(p);
-    f -= p * smoothstep(1.35, 2.6, Lc) * 2.2;
+    f -= p * smoothstep(1.35, 2.6, length(p)) * 2.2;
     v += f*dt; v *= exp(-dt*1.55);
     float sp = length(v); if(sp > 6.0) v *= 6.0/sp;
     p += v*dt;
+  } else if(uCells[cid].w < 0.001){
+    // the owning cell dissolved: release its contents as spores
+    st = 3.0; w = 2.0 + seed*4.0; v = rdir(rnd.xy)*0.7; p += v*dt;
   } else if(st < 1.5){
-    // ---- SWALLOWED: carried into the stomach and churned in acid ----
-    vec3 d = uStom.xyz - p; float L = length(d);
-    vec3 f = L > uStom.w*0.7 ? d*12.0 : cross(d, normalize(vec3(sgn,1.0,0.3)))*7.0 + d*2.5;
+    // ---- SWALLOWED: carried into this cell's stomach and churned in acid ----
+    vec4 S = uStomA[cid];
+    vec3 d = S.xyz - p; float L = length(d);
+    vec3 f = L > S.w*0.7 ? d*12.0 : cross(d, normalize(vec3(sgn,1.0,0.3)))*7.0 + d*2.5;
     f += vec3(sin(p.y*23.0+uTime*3.0+seed*9.0), cos(p.z*19.0-uTime*2.0), sin(p.x*21.0+uTime*2.5))*0.25;
     v += f*dt; v *= exp(-dt*4.5); p += v*dt;
     w += dt;
-    if(L < uStom.w && r2.x < uDigest*dt){ st = 2.0; w = 0.0; }
+    if(L < S.w && r2.x < uEatDig[cid].y*dt){ st = 2.0; w = 0.0; }
   } else {
     // ---- TRANSIT: digested energy flows stomach -> heart -> pore ----
     w += dt*uTransit;
     float u = w < 1.0 ? w : w - 1.0;
-    vec3 a = w < 1.0 ? uStom.xyz : uHeart.xyz;
-    vec3 b = w < 1.0 ? uHeart.xyz : uPore;
+    vec3 a = w < 1.0 ? uStomA[cid].xyz : uHeartA[cid].xyz;
+    vec3 b = w < 1.0 ? uHeartA[cid].xyz : uPoreA[cid].xyz;
     vec3 j = fract(sin(vec3(seed*71.3, seed*39.1, seed*17.7))*43758.5) - 0.5;
     vec3 tgt = mix(a, b, clamp(u,0.0,1.0)) + j*0.022*sin(3.14159*clamp(u,0.0,1.0));
     vec3 np = mix(p, tgt, 1.0 - exp(-dt*14.0));
     v = (np - p)/max(dt, 1e-4); p = np;
     if(w >= 2.0){
       st = 3.0; w = 3.0 + seed*6.0;
-      vec3 outd = normalize(uPore - uHeart.xyz);
-      v = normalize(outd + rdir(rnd.xy)*0.5)*1.3; p = uPore;
+      vec3 outd = normalize(uPoreA[cid].xyz - uHeartA[cid].xyz);
+      v = normalize(outd + rdir(rnd.xy)*0.5)*1.3; p = uPoreA[cid].xyz;
     }
   }
   oPos = vec4(p, w);
-  oVel = vec4(v, st + seed);
+  oVel = vec4(v, st + (cidf + seed*0.999)*0.25);
 }`;
 
 /* ---- organism: glass membrane, refracted view of living organs inside ---- */
@@ -367,11 +377,20 @@ uniform vec3 uCam;
 uniform float uTanH;
 uniform vec4 uBound;
 uniform int uSteps;
-uniform vec3 uCore;
-uniform vec4 uHeart, uStom, uNuc, uSun;
-uniform vec3 uPore;
-uniform vec4 uChl[6];
-uniform float uEnergy, uMetab, uBeat, uLight, uFull;
+uniform vec4 uSun;
+uniform vec4 uCells[4], uHeartA[4], uStomA[4], uNucA[4], uPoreA[4], uChlA[16], uCellA[4], uCellB[4];
+uniform float uEnergyAvg;
+// per-ray state: the cell this ray has entered
+vec3 uCore; vec4 uHeart, uStom, uNuc; vec3 uPore; vec4 uChl[4];
+float uEnergy, uMetab, uBeat, uLight, uFull, uHue, uCellS;
+void pickCell(vec3 p){
+  int best = 0; float bd = 1e9;
+  for(int i=0;i<4;i++){ if(uCellB[i].w < 0.5) continue; float d = length(p - uCells[i].xyz) - uCells[i].w; if(d < bd){ bd = d; best = i; } }
+  uCore = uCells[best].xyz; uHeart = uHeartA[best]; uStom = uStomA[best]; uNuc = uNucA[best]; uPore = uPoreA[best].xyz;
+  for(int k=0;k<4;k++) uChl[k] = uChlA[best*4 + k];
+  uEnergy = uCellA[best].x; uMetab = uCellA[best].y; uBeat = uCellA[best].z; uLight = uCellA[best].w;
+  uFull = uCellB[best].x; uHue = uCellB[best].y; uCellS = uCellB[best].z;
+}
 uniform sampler2D uPrev;
 uniform float uBlend, uResY;
 uniform vec2 uJitter;
@@ -380,6 +399,7 @@ uniform float uNetR, uNetZ, uNetOn;
 out vec4 o;
 ${COMMON}
 ${BLOBS}
+vec3 palH(float t){ return pal(t + uHue); }
 float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
   return mix(mix(h21(i),h21(i+vec2(1,0)),u.x), mix(h21(i+vec2(0,1)),h21(i+1.),u.x), u.y); }
@@ -416,7 +436,7 @@ float organMap(vec3 p){
   float dn = length(p - uNuc.xyz) - uNuc.w;
   if(dn < d){ d = dn; gMat = 2; }
   float sunMix = clamp(uSun.w*1.5, 0.0, 1.0);
-  for(int i=0;i<6;i++){
+  for(int i=0;i<4;i++){
     vec4 c = uChl[i]; vec3 q = p - c.xyz;
     vec3 n = normalize(mix(normalize(c.xyz - uCore + 1e-4), normalize(uSun.xyz - c.xyz + 1e-4), sunMix));
     float al = dot(q, n); float pr = length(q - n*al);
@@ -437,15 +457,15 @@ vec3 shadeOrgan(vec3 p, vec3 rd, int m){
   vec3 col;
   if(m == 1){        // heart / mitochondrion: folded cristae that flash with each beat
     float cr = 1.0 - smoothstep(0.0, 0.3, abs(gyroid((p-uHeart.xyz)*70.0 + uTime)));
-    vec3 base = mix(vec3(0.75,0.12,0.22), pal(0.05), 0.25);
+    vec3 base = mix(vec3(0.75,0.12,0.22), palH(0.05), 0.25);
     col = base*dif*0.8 + vec3(1.0,0.45,0.18)*(cr*0.9+0.25)*(0.15+uBeat*1.6)*(0.35+uMetab*1.2) + base*rim*0.8;
   } else if(m == 2){ // nucleus: slow violet swirls, brighter with energy
     float sw = 0.5 + 0.5*sin(gyroid((p-uNuc.xyz)*40.0 + vec3(0.0, uTime*0.6, 0.0))*3.0);
-    vec3 base = mix(vec3(0.45,0.25,0.95), pal(0.75), 0.3);
+    vec3 base = mix(vec3(0.45,0.25,0.95), palH(0.75), 0.3);
     col = base*dif*0.6 + base*sw*(0.25+0.5*uEnergy) + vec3(0.8,0.6,1.0)*rim*0.6;
   } else {           // chloroplast: stacked thylakoids that drink the light
     float stripes = 0.5 + 0.5*sin(dot(p, vec3(140.0, 40.0, 90.0)));
-    vec3 base = mix(vec3(0.35,0.85,0.25), pal(0.25), 0.2);
+    vec3 base = mix(vec3(0.35,0.85,0.25), palH(0.25), 0.2);
     col = base*dif*0.6 + vec3(0.55,1.0,0.3)*(0.03 + uLight*0.9)*(0.55+0.45*stripes) + base*rim*0.35;
   }
   return col;
@@ -459,9 +479,10 @@ vec3 netGlow(vec3 ro, vec3 rd){
   if(any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(0.0);
   vec4 n = texture(uNet, uv);
   float vein = pow(1.0 - exp(-n.r*0.9), 1.7), core = smoothstep(2.2, 4.0, n.r);
-  float dc = length(xy - uCore.xy);
+  float dc = 1e3;
+  for(int i=0;i<4;i++) if(uCellB[i].w > 0.5) dc = min(dc, length(xy - uCells[i].xy));
   float pulse = 0.5 + 0.5*sin(dc*16.0 - uTime*4.5);
-  vec3 c = pal(0.12 + dc*0.3 + uTime*0.015)*vein*(0.12 + 0.6*pulse*pulse)*(0.35 + 0.8*uEnergy);
+  vec3 c = pal(0.12 + dc*0.3 + uTime*0.015)*vein*(0.12 + 0.6*pulse*pulse)*(0.35 + 0.8*uEnergyAvg);
   c += mix(vec3(1.0), pal(0.3 + dc*0.2), 0.5)*core*0.1*(0.5 + pulse);
   c += vec3(0.5,1.0,0.6)*smoothstep(0.15, 1.5, n.g)*0.035;
   vec2 e = smoothstep(0.0, 0.12, uv)*smoothstep(1.0, 0.88, uv);
@@ -489,7 +510,7 @@ void main(){
     float cov = hit ? 1.0 : 1.0 - smoothstep(0.0, edgeW, dmin);
     if(!hit) t = tMin;
     if(cov > 0.001){
-      vec3 p1 = ro + rd*t; vec3 n = bodyN(p1);
+      vec3 p1 = ro + rd*t; pickCell(p1); vec3 n = bodyN(p1);
       float ndv = max(dot(n,-rd), 0.0);
       float fres = 0.05 + 0.95*pow(1.0-ndv, 4.0);
       vec3 rdIn = refract(rd, n, 1.0/1.18); if(dot(rdIn,rdIn) < 0.01) rdIn = rd;
@@ -507,8 +528,8 @@ void main(){
         float dO = organMap(p);
         if(dO < 0.0015){ sOrg = s; break; }
         float dsh = length(p - uStom.xyz) - uStom.w;
-        float d1 = sdCap(p, uStom.xyz, uHeart.xyz, 0.016*uScale);
-        float d2 = sdCap(p, uHeart.xyz, uPore, 0.014*uScale);
+        float d1 = sdCap(p, uStom.xyz, uHeart.xyz, 0.016*uCellS);
+        float d2 = sdCap(p, uHeart.xyz, uPore, 0.014*uCellS);
         float stp = clamp(min(dO*0.85, min(abs(dsh), min(d1,d2)) + 0.006), 0.004, 0.06);
         shell += exp(-abs(dsh)*130.0)*stp;
         if(dsh < 0.0) acid += stp;
@@ -522,7 +543,7 @@ void main(){
       if(sOrg >= 0.0){ inside = shadeOrgan(q + rdIn*sOrg, rdIn, m); if(hit) T = t + sOrg; }
       else inside = env(rdIn, 3) + netGlow(q, rdIn);
       float path = min(s, L);
-      vec3 cyto = pal(0.55 + uTime*0.01)*0.5 + 0.25;
+      vec3 cyto = palH(0.55 + uTime*0.01)*0.5 + 0.25;
       inside *= mix(cyto, vec3(1.0), 0.5) * mix(1.0, exp(-path*1.6), 0.7);
       inside += cyto*(0.01 + 0.04*uEnergy)*path*3.0;
       inside += vec3(0.15,0.85,0.35)*acid*(0.18 + 0.7*uFull)*0.8;
@@ -533,16 +554,16 @@ void main(){
       vec3 R = reflect(rd, n);
       vec3 refl = env(R, 3)*1.8 + vec3(0.015);
       float spec = pow(max(dot(R,sunL),0.0), 120.0)*6.0*uSun.w + pow(max(dot(R,keyL),0.0), 80.0)*1.1;
-      vec3 irid = 0.5 + 0.5*cos(6.28318*(vec3(0.0,0.33,0.67) + ndv*1.6 + 0.4*gyroid(p1*4.0 + uTime*0.1)));
+      vec3 irid = 0.5 + 0.5*cos(6.28318*(vec3(0.0,0.33,0.67) + ndv*1.6 + 0.4*gyroid(p1*4.0 + uTime*0.1) + uHue));
       float vg = gyroid(p1*12.0 + vec3(uTime*0.3, 0.0, -uTime*0.2));
       float vein = pow(1.0 - smoothstep(0.0, 0.2, abs(vg)), 3.0);
       float pulse = 0.5 + 0.5*sin(uTime*(1.5 + 3.0*uEnergy) - length(p1 - uCore)*11.0);
-      vec3 emit = pal(0.62 + uTime*0.02)*vein*(0.04 + 0.55*uEnergy)*(0.3 + pulse*pulse*1.5);
+      vec3 emit = palH(0.62 + uTime*0.02)*vein*(0.04 + 0.55*uEnergy)*(0.3 + pulse*pulse*1.5);
       vec3 sc = inside*(1.0 - fres) + (refl*irid*1.2 + irid*0.12)*fres + spec*mix(vec3(1.0), irid, 0.4)
-          + emit + pal(0.3 + ndv)*pow(1.0-ndv, 3.0)*0.22*(0.4 + uEnergy);
+          + emit + palH(0.3 + ndv)*pow(1.0-ndv, 3.0)*0.22*(0.4 + uEnergy);
       col = mix(col, sc, cov);
     } else {
-      col += pal(0.55 + uTime*0.02) * exp(-max(dmin,0.0)*14.0) * (0.08 + 0.18*uEnergy);
+      col += pal(0.55 + uTime*0.02) * exp(-max(dmin,0.0)*14.0) * (0.08 + 0.18*uEnergyAvg);
     }
   }
   // the sun: your open palm
@@ -571,7 +592,7 @@ ${COMMON}
 void main(){
   ivec2 ij = ivec2(gl_VertexID % uSimW, gl_VertexID / uSimW);
   vec4 P = texelFetch(uPos, ij, 0), V = texelFetch(uVel, ij, 0);
-  float st = floor(V.w), seed = fract(V.w);
+  float st = floor(V.w), seed = fract(fract(V.w)*4.0);
   vec3 view = P.xyz - uCam;
   float z = -view.z;
   if(st < 1.5 || z < 0.15){ gl_Position = vec4(2.0,2.0,2.0,1.0); gl_PointSize = 0.0; return; }
@@ -623,7 +644,7 @@ void main(){
   int pid = gl_VertexID / 3, corner = gl_VertexID - pid*3;
   ivec2 ij = ivec2(pid % uSimW, pid / uSimW);
   vec4 P = texelFetch(uPos, ij, 0), V = texelFetch(uVel, ij, 0);
-  float st = floor(V.w), seed = fract(V.w), sp = length(V.xyz);
+  float st = floor(V.w), seed = fract(fract(V.w)*4.0), sp = length(V.xyz);
   vec3 c0 = P.xyz - uCam; float z0 = -c0.z;
   if(z0 < 0.15 || st > 1.5){ gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
   vec3 h = fract(sin(vec3(seed*91.3, seed*47.7+3.1, seed*13.1+7.7))*43758.5453);
@@ -683,10 +704,12 @@ uniform int uSimW;
 out vec4 vC;
 void main(){
   int id = gl_VertexID; ivec2 ij = ivec2(id % uSimW, id / uSimW);
-  float st = floor(texelFetch(uVel, ij, 0).w);
+  float vw = texelFetch(uVel, ij, 0).w;
+  float st = floor(vw); int cid = int(floor(fract(vw)*4.0));
   vC = st < 0.5 ? vec4(1,0,0,0) : st < 1.5 ? vec4(0,1,0,0) : st < 2.5 ? vec4(0,0,1,0) : vec4(0,0,0,1);
   int k = id % 1024;
-  gl_Position = vec4((vec2(float(k % 32), float(k / 32)) + 0.5)/32.0*2.0 - 1.0, 0.0, 1.0);
+  vec2 px = vec2(float(k % 32 + (cid % 2)*32), float(k / 32 + (cid / 2)*32));
+  gl_Position = vec4((px + 0.5)/64.0*2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = 1.0;
 }`;
 const STAT_FS = `#version 300 es
@@ -702,8 +725,8 @@ precision highp float;
 precision highp int;
 in vec2 vUv;
 uniform sampler2D uAgents, uNet;
-uniform float uDt, uInit, uNetR, uGrow, uCellR, uTime;
-uniform vec3 uCore;
+uniform float uDt, uInit, uNetR, uGrow, uTime;
+uniform vec4 uCells[4];
 uniform uint uFrame;
 out vec4 o;
 uvec3 pcg3(uvec3 v){ v=v*1664525u+1013904223u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; return v; }
@@ -717,9 +740,12 @@ void main(){
   if(uInit > 0.5){ life = -r.x*4.0; }
   if(life <= 0.0){
     // dormant: sprout from the membrane at a rate set by the cell's energy
-    if(r.y < uGrow*uDt*1.6){
+    vec3 r3 = rand3(ij, 17u);
+    int k0 = int(r3.x*4.0); vec4 C = vec4(0.0);
+    for(int q=0;q<4;q++){ vec4 cc = uCells[(k0+q) % 4]; if(cc.w > 0.001){ C = cc; break; } }
+    if(C.w > 0.001 && r.y < uGrow*uDt*1.6){
       float ang = r.z*6.28318;
-      p = uCore.xy + vec2(cos(ang), sin(ang))*uCellR*0.92;
+      p = C.xy + vec2(cos(ang), sin(ang))*C.w*0.92;
       a = ang + (r.x-0.5)*0.9;
       life = 3.0 + r.x*11.0;
     }
@@ -1151,30 +1177,94 @@ function updateHands(dt){
   });
 }
 
-/* ------------------------- the organism ------------------------- */
-const core = {pos:[0,0,0], vel:[0,0,0], scale:1, scaleT:1, grab:-1, off:[0,0,0], two:null};
-function updateCore(dt){
-  const act = hands.map(h => h.present > 0.5 && h.pinch > 0.6);
-  let target = [0,0,0], k = 0.5, c = 1.2;
-  if(act[0] && act[1]){
-    const d = V.dist(hands[0].pinchPos, hands[1].pinchPos);
-    if(!core.two) core.two = {d0:Math.max(d,0.1), s0:core.scale};
-    core.scaleT = clamp(core.two.s0 * d/core.two.d0, 0.45, 2.3);
-    target = V.lerp(hands[0].pinchPos, hands[1].pinchPos, 0.5); k = 14; c = 6; core.grab = -1;
-  } else {
-    if(core.two){ core.two = null; }
-    if(core.grab >= 0 && !act[core.grab]) core.grab = -1;
-    if(core.grab < 0){
-      for(let i=0;i<2;i++) if(act[i] && V.dist(hands[i].pinchPos, core.pos) < 0.5*core.scale + 0.32){ core.grab = i; core.off = V.sub(core.pos, hands[i].pinchPos); break; }
-    }
-    if(core.grab >= 0){ core.off = V.mul(core.off, Math.exp(-dt*2)); target = V.add(hands[core.grab].pinchPos, core.off); k = 40; c = 10; }
-    core.scaleT += (1 - core.scaleT) * Math.min(1, dt*0.25);
+/* ------------------------- the cells (a lineage) ------------------------- */
+const MAXC = 4;
+const cells = new Array(MAXC).fill(null);
+const grab = {hand:[-1,-1], off:[[0,0,0],[0,0,0]], two:null};
+let focus = 0, maxGen = 1;
+const gauss = ()=>{ let u = 0; for(let i=0;i<4;i++) u += Math.random(); return (u-2)/0.577; };
+function newCell(pos, parent){
+  const c = {pos:pos.slice(), vel:[0,0,0], scale:1, energy:0.3, metab:0, full:0, light:0, eat:1, digest:0,
+    beatPhase:Math.random(), beat:0, age:0, gen:1, hue:0, mrate:1, size:1, yaw:Math.random()*6.28,
+    mito:null, starve:0, dying:0, swallowed:0, transit:0, bs:1};
+  if(parent){   // inherit with small mutations: colour, metabolic rate, size
+    c.gen = parent.gen + 1; c.hue = parent.hue + gauss()*0.12;
+    c.mrate = clamp(parent.mrate*Math.exp(gauss()*0.1), 0.6, 1.6);
+    c.size = clamp(parent.size*Math.exp(gauss()*0.06), 0.75, 1.3);
+    c.scale = parent.scale; c.yaw = parent.yaw + Math.PI;
   }
-  const acc = V.sub(V.mul(V.sub(target, core.pos), k), V.mul(core.vel, c));
-  core.vel = V.add(core.vel, V.mul(acc, dt));
-  core.pos = V.add(core.pos, V.mul(core.vel, dt));
-  core.pos = core.pos.map((x,i)=>clamp(x, -2.2, i===2 ? 1.2 : 2.2));
-  core.scale += (core.scaleT - core.scale) * Math.min(1, dt*5);
+  return c;
+}
+cells[0] = newCell([0,0,0]);
+const aliveIds = ()=>{ const r = []; for(let i=0;i<MAXC;i++) if(cells[i]) r.push(i); return r; };
+function nearestCell(p, skipDying){
+  let best = -1, bd = 1e9;
+  for(let i=0;i<MAXC;i++){ const c = cells[i]; if(!c || (skipDying && c.dying)) continue; const d = V.dist(p, c.pos) - 0.38*c.bs; if(d < bd){ bd = d; best = i; } }
+  return [best, bd];
+}
+function startDivision(i){
+  const slot = cells.indexOf(null); if(slot < 0) return;
+  const p = cells[i];
+  const child = newCell(p.pos, p);
+  const a = Math.random()*Math.PI*2, axis = [Math.cos(a), Math.sin(a)*0.8, Math.sin(a*1.7)*0.35];
+  const n = V.len(axis); const ax = V.mul(axis, 1/n);
+  p.energy *= 0.5; child.energy = p.energy; p.age = 0; child.age = 0;
+  p.mito = {partner:slot, t:0, axis:ax, sign:-1}; child.mito = {partner:i, t:0, axis:ax, sign:1};
+  cells[slot] = child; maxGen = Math.max(maxGen, child.gen);
+  toast('A cell divided · generation '+child.gen);
+}
+function updateCells(dt){
+  const act = hands.map(h => h.present > 0.5 && h.pinch > 0.6);
+  if(act[0] && act[1]){
+    const mid = V.lerp(hands[0].pinchPos, hands[1].pinchPos, 0.5), d = V.dist(hands[0].pinchPos, hands[1].pinchPos);
+    if(!grab.two){ const [ci] = nearestCell(mid, true); if(ci >= 0) grab.two = {ci, d0:Math.max(d,0.1), s0:cells[ci].scale}; }
+    if(grab.two && !cells[grab.two.ci]) grab.two = null;
+    grab.hand = [-1,-1];
+  } else grab.two = null;
+  if(!grab.two){
+    for(let h=0;h<2;h++){
+      if(grab.hand[h] >= 0 && (!act[h] || !cells[grab.hand[h]])) grab.hand[h] = -1;
+      if(grab.hand[h] < 0 && act[h]){
+        const [ci, d] = nearestCell(hands[h].pinchPos, true);
+        if(ci >= 0 && d < 0.32 && grab.hand[1-h] !== ci){ grab.hand[h] = ci; grab.off[h] = V.sub(cells[ci].pos, hands[h].pinchPos); }
+      }
+    }
+  }
+  const ids = aliveIds();
+  ids.forEach(i=>{
+    const c = cells[i];
+    c.age += dt; c.yaw += dt*0.12;
+    let target, k = 0.35, damp = 1.2;
+    const h = grab.hand.indexOf(i);
+    if(grab.two && grab.two.ci === i){
+      const d = V.dist(hands[0].pinchPos, hands[1].pinchPos);
+      c.scale += (clamp(grab.two.s0*d/grab.two.d0, 0.45, 2.3) - c.scale)*Math.min(1, dt*5);
+      target = V.lerp(hands[0].pinchPos, hands[1].pinchPos, 0.5); k = 14; damp = 6;
+    } else if(h >= 0){
+      grab.off[h] = V.mul(grab.off[h], Math.exp(-dt*2)); target = V.add(hands[h].pinchPos, grab.off[h]); k = 40; damp = 10;
+    } else {
+      c.scale += (1 - c.scale)*Math.min(1, dt*0.25);
+      target = ids.length > 1 ? V.mul(c.pos, 0.6) : [0,0,0];       // a family settles around the centre
+    }
+    // mitosis: the two daughters are driven apart along the division axis while their bodies pinch off
+    if(c.mito && cells[c.mito.partner]){
+      const o = cells[c.mito.partner];
+      c.mito.t = Math.min(1, c.mito.t + dt/3.6);
+      const m = c.mito.t, sep = 0.44*c.bs*m*m*(3-2*m);
+      const mid = V.lerp(c.pos, o.pos, 0.5);
+      if(h < 0 && !(grab.two && grab.two.ci === i)){ target = V.add(mid, V.mul(c.mito.axis, c.mito.sign*sep)); k = 16; damp = 7; }
+      if(m >= 1) c.mito = null;
+    } else c.mito = null;
+    let acc = V.sub(V.mul(V.sub(target, c.pos), k), V.mul(c.vel, damp));
+    ids.forEach(j=>{
+      if(j === i || (c.mito && c.mito.partner === j)) return;
+      const o = cells[j], d = V.sub(c.pos, o.pos), L = V.len(d) + 1e-4, minD = (c.bs + o.bs)*0.44;
+      if(L < minD) acc = V.add(acc, V.mul(d, (minD - L)/L*30));
+    });
+    c.vel = V.add(c.vel, V.mul(acc, dt));
+    c.pos = V.add(c.pos, V.mul(c.vel, dt));
+    c.pos = c.pos.map((x,a)=>clamp(x, -2.2, a===2 ? 1.0 : 2.2));
+  });
 }
 
 const blobBuf = new Float32Array(MAXB*4), blobK = new Float32Array(MAXB);
@@ -1182,85 +1272,115 @@ let blobN = 0; const bound = [0,0,0,1];
 function buildBlobs(){
   blobN = 0;
   const push = (p, r, k) => { if(blobN>=MAXB || r < 0.004) return; blobBuf.set([p[0],p[1],p[2],r], blobN*4); blobK[blobN] = k; blobN++; };
-  const t = simTime, s = bodyScale;
-  // a large central body that holds the organs, with budding lobes that drift around it
-  const lobes = [[0.35,0.0],[0.2,2.1],[0.17,4.2],[0.15,1.0]];
-  lobes.forEach(([r,ph],i)=>{
-    const a = t*(0.21+i*0.07)+ph, b = t*(0.17+i*0.05)+ph*1.7, dd = (i===0?0.03:0.27)*s;
-    const off = [Math.cos(a)*Math.cos(b)*dd, Math.sin(b)*dd*0.8, Math.sin(a)*Math.cos(b)*dd];
-    push(V.add(core.pos, off), r*s*(1+0.07*Math.sin(t*1.15+i*1.9)), 0.34*s);
+  const t = simTime;
+  aliveIds().forEach(i=>{
+    const c = cells[i], s = c.bs, ph = i*1.9;
+    // a body that holds the organs, and one budding lobe drifting around it
+    const a = t*0.23 + ph, b = t*0.17 + ph*1.7;
+    push(V.add(c.pos, [Math.cos(a)*0.02*s, Math.sin(b)*0.02*s, 0]), 0.35*s*(1+0.05*Math.sin(t*1.15+ph)), 0.34*s);
+    const dd = 0.26*s;
+    push(V.add(c.pos, [Math.cos(a*1.3)*Math.cos(b)*dd, Math.sin(b)*dd*0.8, Math.sin(a*1.3)*Math.cos(b)*dd]), 0.17*s*(1+0.08*Math.sin(t*1.4+ph)), 0.3*s);
   });
   hands.forEach(h=>{
     if(h.present < 0.02) return;
     const pr = h.present;
-    // pseudopod: the organism reaches toward your index finger
-    const dc = V.dist(h.tips[1], core.pos);
-    const reach = sstep(1.5, 0.45, dc) * pr;
-    if(reach > 0.02) push(V.lerp(core.pos, h.tips[1], 0.52), (0.07 + 0.06*h.pinch)*reach*Math.max(0.7,s), 0.32);
+    const [ci, dc] = nearestCell(h.tips[1], true);       // the nearest cell reaches for your finger
+    if(ci >= 0){
+      const c = cells[ci], reach = sstep(1.3, 0.25, dc) * pr;
+      if(reach > 0.02) push(V.lerp(c.pos, h.tips[1], 0.52), (0.07 + 0.06*h.pinch)*reach*Math.max(0.7, c.bs), 0.32);
+    }
     push(h.palm, 0.085*pr*(1-0.4*h.fist), 0.22);
     h.tips.forEach((tp,i)=>push(tp, (i<2 ? 0.05+0.02*h.pinch : 0.042)*pr, 0.13));
   });
   let mn=[1e9,1e9,1e9], mx=[-1e9,-1e9,-1e9];
   for(let i=0;i<blobN;i++){ const r = blobBuf[i*4+3]+0.15; for(let j=0;j<3;j++){ mn[j]=Math.min(mn[j], blobBuf[i*4+j]-r); mx[j]=Math.max(mx[j], blobBuf[i*4+j]+r); } }
+  if(!blobN){ mn=[0,0,0]; mx=[0,0,0]; }
   for(let j=0;j<3;j++) bound[j]=(mn[j]+mx[j])/2;
   bound[3] = Math.hypot(mx[0]-mn[0], mx[1]-mn[1], mx[2]-mn[2])/2;
 }
 
-/* ------------------------- metabolism ------------------------- */
-const bio = {food:0, swallowed:0, transit:0, spores:0, energy:0.3, light:0, metab:0, full:0,
-  eat:1, digest:0, beatPhase:0, beat:0, sun:[0,0.9,1.2], sunW:0, statsAt:0};
-const organs = {heart:[0,0,0,0.07], stom:[0,0,0,0.1], nuc:[0,0,0,0.05], pore:[0,0,0], chl:new Float32Array(24)};
-let bodyScale = 1;
+/* ------------------------- metabolism (per cell) ------------------------- */
+const bio = {food:0, spores:0, swallowed:0, transit:0, sun:[0,0.9,1.2], sunW:0, light:0, energyAvg:0.3};
+const O = {cells:new Float32Array(16), heart:new Float32Array(16), stom:new Float32Array(16), nuc:new Float32Array(16),
+  pore:new Float32Array(16), chl:new Float32Array(64), A:new Float32Array(16), B:new Float32Array(16), eatDig:new Float32Array(16)};
 function updateBio(dt){
   const N = simW*simW;
-  let light = 0, sp = null, sw = 0;
-  hands.forEach(h=>{
-    const pw = h.present*h.open; if(pw < 0.02) return;
-    const d = V.dist(h.palm, core.pos);
-    light += pw*1.7/(1 + d*d*1.1);
-    if(pw > sw){ sw = pw; sp = h.palm; }
-  });
-  bio.light += (Math.min(light, 1.5) - bio.light)*Math.min(1, dt*4);
+  let sp = null, sw = 0;
+  hands.forEach(h=>{ const pw = h.present*h.open; if(pw > sw){ sw = pw; sp = h.palm; } });
   bio.sunW += (sw - bio.sunW)*Math.min(1, dt*6);
   if(sp) bio.sun = V.lerp(bio.sun, sp, Math.min(1, dt*20));
-  const cap = N*0.045;
-  bio.full = Math.min(1, bio.swallowed/cap);
-  bio.eat = (0.3 + 1.3*(1 - bio.energy)) * (1 - bio.full);
-  bio.digest = bio.light*0.5;
-  const conv = bio.transit * 0.275;                      // conversions per second (transit lasts ~3.6 s)
-  bio.metab += (Math.min(1, conv/(N*0.0035)) - bio.metab)*Math.min(1, dt*1.5);
-  bio.energy = clamp(bio.energy + dt*(bio.metab*0.11 - 0.011), 0.05, 1);
-  const rate = 0.7 + bio.metab*2.2 + bio.energy*0.4;    // heartbeats per second
-  bio.beatPhase += dt*rate;
-  const ph = bio.beatPhase % 1;
-  bio.beat = Math.exp(-ph*9) + (ph > 0.22 ? 0.55*Math.exp(-(ph-0.22)*12) : 0);
-  bodyScale = core.scale*(1.02 + 0.4*bio.energy);
+  const ids = aliveIds();
+  let eSum = 0, bestL = -1; focus = ids[0];
+  ids.forEach(i=>{
+    const c = cells[i];
+    let light = 0;
+    hands.forEach(h=>{ const pw = h.present*h.open; if(pw < 0.02) return; const d = V.dist(h.palm, c.pos); light += pw*1.7/(1 + d*d*1.1); });
+    c.light += (Math.min(light, 1.5) - c.light)*Math.min(1, dt*4);
+    c.full = Math.min(1, c.swallowed/(N*0.035));
+    c.eat = c.dying ? 0 : (0.3 + 1.3*(1 - c.energy))*(1 - c.full)*c.mrate;
+    c.digest = c.light*0.5*c.mrate;
+    c.metab += (Math.min(1, c.transit*0.275/(N*0.0035)) - c.metab)*Math.min(1, dt*1.5);
+    c.energy = clamp(c.energy + dt*(c.metab*0.11/Math.max(0.75, c.size) - 0.011*c.size), 0.05, 1);
+    const rate = (0.7 + c.metab*2.2 + c.energy*0.4)*Math.sqrt(c.mrate);
+    c.beatPhase += dt*rate; const ph = c.beatPhase % 1;
+    c.beat = Math.exp(-ph*9) + (ph > 0.22 ? 0.55*Math.exp(-(ph-0.22)*12) : 0);
+    if(c.dying) c.dying = Math.min(1, c.dying + dt/3.5);
+    c.bs = c.scale*(1.02 + 0.4*c.energy)*c.size*(c.dying ? Math.max(0.001, 1 - c.dying*c.dying) : 1);
+    // division when full of energy; slow dissolution when starved in the dark for too long
+    if(c.energy >= 0.97 && c.age > 12 && !c.mito && !c.dying && ids.length < Q.cells) startDivision(i);
+    c.starve = c.energy <= 0.065 ? c.starve + dt : 0;
+    if(c.starve > 45 && !c.dying && !c.mito && aliveIds().length > 1){ c.dying = 0.001; toast('A starving cell is dissolving back into spores'); }
+    if(c.light > bestL){ bestL = c.light; focus = i; }
+    eSum += c.energy;
+  });
+  ids.forEach(i=>{ if(cells[i] && cells[i].dying >= 1){ cells[i] = null; grab.hand = grab.hand.map(x=>x===i?-1:x); if(grab.two && grab.two.ci===i) grab.two = null; } });
+  if(!cells[focus]) focus = aliveIds()[0];
+  bio.light = cells[focus] ? cells[focus].light : 0;
+  bio.energyAvg = ids.length ? eSum/ids.length : 0;
 }
 function buildOrgans(){
-  const s = bodyScale, yaw = simTime*0.12, c = Math.cos(yaw), sn = Math.sin(yaw);
-  const L = (x,y,z)=>V.add(core.pos, [(x*c + z*sn)*s, y*s, (-x*sn + z*c)*s]);
-  organs.heart = [...L(0.07, 0.0, 0.02), 0.07*s];
-  organs.stom  = [...L(-0.13, -0.07, 0.05), 0.095*s];
-  organs.nuc   = [...L(-0.03, 0.13, -0.08), 0.055*s];
-  organs.pore  = L(0.25, -0.17, 0.08);
-  for(let i=0;i<6;i++){
-    const a = i*1.0472 + 0.4, e = 0.35 + 0.4*((i%2)), r = 0.22;
-    organs.chl.set([...L(Math.cos(a)*Math.cos(e)*r, Math.sin(e)*r, Math.sin(a)*Math.cos(e)*r), 0.042*s], i*4);
+  for(let i=0;i<MAXC;i++){
+    const c = cells[i];
+    if(!c){
+      [O.cells, O.heart, O.stom, O.nuc, O.pore].forEach(a=>a.set([0,0,-50,0], i*4));
+      for(let k=0;k<4;k++) O.chl.set([0,0,-50,0], (i*4+k)*4);
+      O.A.set([0,0,0,0], i*4); O.B.set([0,0,0,0], i*4); O.eatDig.set([0,0,0,0], i*4);
+      continue;
+    }
+    const s = c.bs, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+    const L = (x,y,z)=>V.add(c.pos, [(x*cy + z*sy)*s, y*s, (-x*sy + z*cy)*s]);
+    O.cells.set([...c.pos, 0.36*s], i*4);
+    O.heart.set([...L(0.07, 0.0, 0.02), 0.07*s], i*4);
+    O.stom.set([...L(-0.13, -0.07, 0.05), 0.095*s], i*4);
+    O.nuc.set([...L(-0.03, 0.13, -0.08), 0.055*s], i*4);
+    O.pore.set([...L(0.25, -0.17, 0.08), 0], i*4);
+    for(let k=0;k<4;k++){
+      const a = k*1.5708 + 0.4, e = 0.35 + 0.4*(k%2), r = 0.22;
+      O.chl.set([...L(Math.cos(a)*Math.cos(e)*r, Math.sin(e)*r, Math.sin(a)*Math.cos(e)*r), 0.044*s], (i*4+k)*4);
+    }
+    O.A.set([c.energy, c.metab, c.beat, c.light], i*4);
+    O.B.set([c.full, c.hue, s, 1], i*4);
+    O.eatDig.set([c.eat, c.digest, 0, 0], i*4);
   }
 }
-// async GPU readback of particle-state counts
-const statT = target(32, 32, 1, gl.RGBA16F, gl.NEAREST);
+// async GPU readback of particle-state counts, one 32x32 block per cell
+const statT = target(64, 64, 1, gl.RGBA16F, gl.NEAREST);
 const statPBO = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, statPBO);
-gl.bufferData(gl.PIXEL_PACK_BUFFER, 32*32*4*4, gl.STREAM_READ); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-const statArr = new Float32Array(32*32*4); let statFence = null;
+gl.bufferData(gl.PIXEL_PACK_BUFFER, 64*64*4*4, gl.STREAM_READ); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+const statArr = new Float32Array(64*64*4); let statFence = null;
 function statsPass(){
   if(statFence){
     const r = gl.clientWaitSync(statFence, 0, 0);
     if(r === gl.TIMEOUT_EXPIRED || r === gl.WAIT_FAILED) return;
     gl.deleteSync(statFence); statFence = null;
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, statPBO); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, statArr); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    let a=0,b=0,c=0,d=0; for(let i=0;i<statArr.length;i+=4){ a+=statArr[i]; b+=statArr[i+1]; c+=statArr[i+2]; d+=statArr[i+3]; }
-    bio.food=a; bio.swallowed=b; bio.transit=c; bio.spores=d;
+    const sw = [0,0,0,0], tr = [0,0,0,0]; let food = 0, spores = 0;
+    for(let y=0;y<64;y++) for(let x=0;x<64;x++){
+      const o = (y*64 + x)*4, cid = (x >= 32 ? 1 : 0) + (y >= 32 ? 2 : 0);
+      food += statArr[o]; sw[cid] += statArr[o+1]; tr[cid] += statArr[o+2]; spores += statArr[o+3];
+    }
+    bio.food = food; bio.spores = spores; bio.swallowed = sw.reduce((a,b)=>a+b); bio.transit = tr.reduce((a,b)=>a+b);
+    for(let i=0;i<MAXC;i++) if(cells[i]){ cells[i].swallowed = sw[i]; cells[i].transit = tr[i]; }
     return;
   }
   if(frameNo % 8) return;
@@ -1270,15 +1390,26 @@ function statsPass(){
   bindTex(1, simA.texs[1], pr.u.uVel); gl.uniform1i(pr.u.uSimW, simW);
   gl.drawArrays(gl.POINTS, 0, simW*simW);
   gl.disable(gl.BLEND);
-  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, statPBO); gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.FLOAT, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, statPBO); gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.FLOAT, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   statFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
 }
 let bioUiT = 0;
 const fmtK = n => n >= 1e6 ? (n/1e6).toFixed(2)+'M' : n >= 1000 ? (n/1000).toFixed(1)+'k' : Math.round(n)+'';
+function palCSS(t){
+  const c = [0,1,2].map(j=>palNow[j] + palNow[3+j]*Math.cos(6.28318*(palNow[6+j]*t + palNow[9+j])));
+  const m = Math.max(0.05, ...c);   // vivid: normalise to full brightness
+  return 'rgb('+c.map(v=>Math.round(clamp(0.15 + 0.85*v/m,0,1)*255)).join(',')+')';
+}
 function bioUi(dt){
   bioUiT += dt; if(bioUiT < 0.25) return; bioUiT = 0;
+  const c = cells[focus]; if(!c) return;
   const set = (id, v)=>{ $(id).style.width = Math.round(clamp(v,0,1)*100)+'%'; };
-  set('mLight', bio.light/1.2); set('mStom', bio.full); set('mEnergy', bio.energy); set('mMetab', bio.metab);
+  set('mLight', c.light/1.2); set('mStom', c.full); set('mEnergy', c.energy); set('mMetab', c.metab);
+  const ids = aliveIds();
+  $('mLin').innerHTML = ids.map(i=>{
+    const x = cells[i];
+    return '<i class="dot'+(i===focus?' on':'')+'" title="generation '+x.gen+'" style="background:'+palCSS(0.62+x.hue)+';opacity:'+(0.35+0.65*x.energy).toFixed(2)+'"></i>';
+  }).join('') + '<span>gen '+maxGen+' · '+ids.length+(ids.length===1?' cell':' cells')+'</span>';
   $('mCnt').textContent = 'food '+fmtK(bio.food)+' · inside '+fmtK(bio.swallowed+bio.transit)+' · spores '+fmtK(bio.spores);
 }
 
@@ -1288,13 +1419,13 @@ function webPass(dt){
   { const pr = P.agent; gl.useProgram(pr.p); bindTarget(agB); gl.disable(gl.BLEND);
     bindTex(0, agA.texs[0], pr.u.uAgents); bindTex(1, netA.texs[0], pr.u.uNet);
     gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uInit, agInit ? 1 : 0); gl.uniform1f(pr.u.uNetR, NET_R);
-    gl.uniform1f(pr.u.uGrow, 0.12 + 0.88*bio.energy*bio.energy); gl.uniform1f(pr.u.uCellR, 0.35*bodyScale);
-    gl.uniform3fv(pr.u.uCore, core.pos); gl.uniform1ui(pr.u.uFrame, frameNo>>>0); gl.uniform1f(pr.u.uTime, simTime);
+    gl.uniform1f(pr.u.uGrow, 0.12 + 0.88*bio.energyAvg*bio.energyAvg);
+    gl.uniform4fv(pr.u.uCells, O.cells); gl.uniform1ui(pr.u.uFrame, frameNo>>>0); gl.uniform1f(pr.u.uTime, simTime);
     tri(); agInit = false; [agA, agB] = [agB, agA]; }
-  // 2. diffuse + decay the trail field (the web withers faster when the cell is starving)
+  // 2. diffuse + decay the trail field (the web withers faster when the cells are starving)
   { const pr = P.netDiff; gl.useProgram(pr.p); bindTarget(netB);
     bindTex(0, netA.texs[0], pr.u.uPrev); gl.uniform2f(pr.u.uTexel, 1/netRes, 1/netRes);
-    gl.uniform1f(pr.u.uDecayR, 0.925 + 0.045*bio.energy); gl.uniform1f(pr.u.uDecayG, 0.86);
+    gl.uniform1f(pr.u.uDecayR, 0.925 + 0.045*bio.energyAvg); gl.uniform1f(pr.u.uDecayG, 0.86);
     tri(); [netA, netB] = [netB, netA]; }
   // 3. deposit: agents lay trail, food gives off scent
   bindTarget(netA); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
@@ -1319,7 +1450,7 @@ function packHands(){
     uPalm.set([...h.palm, pr], i*4);
     uHVel.set([...h.vel, V.len(h.vel)], i*4);
     uGest.set([h.pinch, h.open, h.fist, 0], i*4);
-    const holding = core.grab === i || !!core.two;   // a hand holding the cell doesn't spin a vortex
+    const holding = grab.hand[i] >= 0 || !!grab.two;   // a hand holding a cell doesn't spin a vortex
     uPinch.set([...h.pinchPos, holding ? 0 : h.pinch*pr], i*4);
     const uv = worldToUV(h.palm), puv = worldToUV(h.pinchPos);
     const luv = h.pinch > 0.5 ? puv : uv;
@@ -1338,7 +1469,7 @@ function frame(now){
   camZ += (camZT - camZ)*Math.min(1, dt*6);
   trackHands(now);
   feedPointers();
-  updateHands(dt); updateCore(dt); updateBio(dt); buildBlobs(); buildOrgans(); packHands(); updatePalette(dt); bioUi(dt);
+  updateHands(dt); updateCells(dt); updateBio(dt); buildBlobs(); buildOrgans(); packHands(); updatePalette(dt); bioUi(dt);
   adapt(rawDt);
   const aspect = canvas.width/canvas.height;
   const N = simW*simW;
@@ -1354,9 +1485,9 @@ function frame(now){
     gl.uniform4fv(pr.u.uGest, uGest); gl.uniform4fv(pr.u.uPinch, uPinch);
     gl.uniform4fv(pr.u.uBlobs, blobBuf); gl.uniform1fv(pr.u.uBlobK, blobK); gl.uniform1i(pr.u.uBlobN, blobN);
     gl.uniform3fv(pr.u.uPal, palNow);
-    gl.uniform1f(pr.u.uEat, bio.eat); gl.uniform1f(pr.u.uDigest, bio.digest); gl.uniform1f(pr.u.uTransit, 0.55);
-    gl.uniform4fv(pr.u.uStom, organs.stom); gl.uniform4fv(pr.u.uHeart, organs.heart);
-    gl.uniform3fv(pr.u.uPore, organs.pore); gl.uniform3fv(pr.u.uCoreP, core.pos);
+    gl.uniform1f(pr.u.uTransit, 0.55);
+    gl.uniform4fv(pr.u.uCells, O.cells); gl.uniform4fv(pr.u.uStomA, O.stom); gl.uniform4fv(pr.u.uHeartA, O.heart);
+    gl.uniform4fv(pr.u.uPoreA, O.pore); gl.uniform4fv(pr.u.uEatDig, O.eatDig);
     bindTex(3, netA.texs[0], pr.u.uNet); gl.uniform1f(pr.u.uNetR, NET_R); gl.uniform1f(pr.u.uNetZ, NET_Z);
     tri(); simInit = false; [simA, simB] = [simB, simA];
   }
@@ -1368,19 +1499,17 @@ function frame(now){
     bindTex(5, sceneT.texs[0], pr.u.uPrev);
     const hx = halton((frameNo%8)+1, 2), hy = halton((frameNo%8)+1, 3);
     gl.uniform2f(pr.u.uJitter, (hx-0.5)*2/scenePrev.w, (hy-0.5)*2/scenePrev.h);
-    const mv = Math.max(V.len(core.vel), ...hands.map(h=>h.present*V.len(h.vel)));
+    const mv = Math.max(...aliveIds().map(i=>V.len(cells[i].vel)), ...hands.map(h=>h.present*V.len(h.vel)));
     gl.uniform1f(pr.u.uBlend, histOK ? clamp(0.3 + 0.22*mv, 0.3, 1) : 1); gl.uniform1f(pr.u.uResY, scenePrev.h);
     gl.uniform1f(pr.u.uTime, simTime); gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uEnvGain, 1.0);
     gl.uniform3f(pr.u.uCam, 0, 0, camZ); gl.uniform1f(pr.u.uTanH, TAN_H);
     gl.uniform4fv(pr.u.uBound, bound); gl.uniform1i(pr.u.uSteps, Q.steps);
-    gl.uniform3fv(pr.u.uCore, core.pos);
     gl.uniform4fv(pr.u.uBlobs, blobBuf); gl.uniform1fv(pr.u.uBlobK, blobK); gl.uniform1i(pr.u.uBlobN, blobN);
     gl.uniform3fv(pr.u.uPal, palNow);
-    gl.uniform4fv(pr.u.uHeart, organs.heart); gl.uniform4fv(pr.u.uStom, organs.stom); gl.uniform4fv(pr.u.uNuc, organs.nuc);
-    gl.uniform3fv(pr.u.uPore, organs.pore); gl.uniform4fv(pr.u.uChl, organs.chl);
+    gl.uniform4fv(pr.u.uCells, O.cells); gl.uniform4fv(pr.u.uHeartA, O.heart); gl.uniform4fv(pr.u.uStomA, O.stom); gl.uniform4fv(pr.u.uNucA, O.nuc);
+    gl.uniform4fv(pr.u.uPoreA, O.pore); gl.uniform4fv(pr.u.uChlA, O.chl); gl.uniform4fv(pr.u.uCellA, O.A); gl.uniform4fv(pr.u.uCellB, O.B);
     gl.uniform4f(pr.u.uSun, bio.sun[0], bio.sun[1], bio.sun[2], bio.sunW);
-    gl.uniform1f(pr.u.uEnergy, bio.energy); gl.uniform1f(pr.u.uMetab, bio.metab); gl.uniform1f(pr.u.uBeat, bio.beat);
-    gl.uniform1f(pr.u.uLight, bio.light); gl.uniform1f(pr.u.uFull, bio.full); gl.uniform1f(pr.u.uScale, bodyScale);
+    gl.uniform1f(pr.u.uEnergyAvg, bio.energyAvg); gl.uniform1f(pr.u.uScale, cells[focus] ? cells[focus].bs : 1);
     bindTex(6, netA.texs[0], pr.u.uNet); gl.uniform1f(pr.u.uNetR, NET_R); gl.uniform1f(pr.u.uNetZ, NET_Z); gl.uniform1f(pr.u.uNetOn, netOn ? 1 : 0);
     tri(); [sceneT, scenePrev] = [scenePrev, sceneT]; histOK = true;
   }
@@ -1544,7 +1673,7 @@ addEventListener('keydown', e=>{
 canvas.addEventListener('dblclick', ()=>{ if($('intro').classList.contains('gone')) setUi(true); });
 
 // debug / test hook
-window.__morpho = { hands, core, bio, dbg, web(v){ netOn=v; }, zoom(z){ camZT=z; }, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
+window.__morpho = { hands, cells, grab, bio, divide(i=0){ startDivision(i); }, dbg, web(v){ netOn=v; }, zoom(z){ camZT=z; }, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
 
 camZ = camZT = fitZoom();
 requestAnimationFrame(t=>{ last=t; requestAnimationFrame(frame); });

@@ -1,6 +1,6 @@
 # Sentinel Morphogen
 
-**Feed, light and shape a living cell with your bare hands, and watch it grow a nervous system.**
+**Feed, light and shape living cells with your bare hands. Watch them grow a nervous system, divide, and raise a family.**
 
 A real-time, hand-tracked, raymarched creature with a glass body you can see inside. It eats drifting crystal shards, digests them only in the light of your open hand, pumps the energy through its vessels to a beating heart, and breathes out glowing spores that slowly turn back into food. A closed, living loop you can play with.
 
@@ -18,7 +18,9 @@ A real-time, hand-tracked, raymarched creature with a glass body you can see ins
 
 6. **The mycelial web:** hundreds of thousands of explorer agents sprout from the membrane, follow each other's trails and the scent of food, and grow a glowing slime-mold network around the cell. Food that drifts onto a strong vein rides it home, like nutrients streaming through mycelium. Sow food somewhere with a pinch and the web grows a road to it; move the cell and new roads grow from where you put it.
 
-Energy makes the cell grow, its veins glow, its heart race and its web flourish. Starve it of light and it dims and waits. The panel at the bottom left shows Light, Stomach, Energy and Metabolism live.
+7. **Lineage:** a cell full of energy divides. Its body pinches into an hourglass, its organs duplicate, and two daughters drift apart, each inheriting its parent's colour, metabolic rate and size with small mutations. Each cell has its own stomach, heart and energy, and food it swallows goes to its own stomach, so you tend a family. A cell left starving in the dark too long dissolves back into spores (the last one never does). The panel shows each living cell as a coloured dot and the generation count.
+
+Energy makes a cell grow, its veins glow, its heart race and its web flourish. Starve it of light and it dims and waits. The panel at the bottom left shows Light, Stomach, Energy and Metabolism live.
 
 ## Gestures
 
@@ -27,8 +29,8 @@ Energy makes the cell grow, its veins glow, its heart race and its web flourish.
 | **Open palm** | Becomes the cell's sun: lights its chloroplasts so it can digest; light pressure pushes the swarm and bends space |
 | **Fist** | Gravity well: herd food toward the cell; light lenses around your hand |
 | **Pinch** | Spins up a vortex and sows new food at your fingertips |
-| **Pinch the organism** | Grab it and drag it around, or throw it |
-| **Pinch with both hands** | Stretch or shrink the organism |
+| **Pinch a cell** | Grab it and drag it around, or throw it |
+| **Pinch with both hands** | Stretch or shrink the nearest cell |
 | **Two open hands** | A plasma bridge streams between your palms |
 | **Swipe** | Throws the swarm |
 
@@ -48,7 +50,7 @@ Everything is one `index.html`, no build step.
 - **Post:** hue-drifting feedback trails, physically styled mip-chain bloom, hand-driven screen-space lensing, chromatic aberration, ACES tone mapping and grain.
 - **Mycelial web:** a physarum (slime-mold) agent simulation: each agent senses a trail field with three sensors, steers toward the strongest signal of trail and food scent, and deposits; the field diffuses and decays. Rendered on a plane behind the cell, so it is seen directly and refracted through the membrane, and it feeds back into the particle simulation as streaming currents.
 - **Hands:** MediaPipe Hand Landmarker (runs locally in your browser; camera frames never leave your device). Depth is estimated from apparent hand size.
-- **Runs on phones and big GPUs alike:** five modes, from Lite (37k particles, for phones) through Low, Med and High to Ultra (1M particles, 410k web agents, 1024² web field). The starting mode is picked from the device, the ray-traced resolution adapts every second, and if a device still can't keep up it steps down a mode on its own. Tap the quality button to choose.
+- **Runs on phones and big GPUs alike:** the population cap follows the mode (2 cells on Lite, 3 on Low, 4 above). Five modes, from Lite (37k particles, for phones) through Low, Med and High to Ultra (1M particles, 410k web agents, 1024² web field). The starting mode is picked from the device, the ray-traced resolution adapts every second, and if a device still can't keep up it steps down a mode on its own. Tap the quality button to choose.
 
 Requires WebGL2 with float render targets (any recent desktop browser and most modern phones). A desktop GPU is recommended for High and Ultra.
 
@@ -60,13 +62,14 @@ The newest version is always the live one. Earlier versions are archived and sti
 - [v2 · crystal shards](https://jameskeithharwood.com/sentinel-morphogen/v2/): the swarm as tumbling 3D triangles
 - [v3 · metabolism](https://jameskeithharwood.com/sentinel-morphogen/v3/): the glass-bodied cell that eats, digests in your light and breathes out spores
 - [v3.1 · smooth & zoom](https://jameskeithharwood.com/sentinel-morphogen/v3-1/): anti-aliased edges throughout and a camera you can pull back or push in
-- **v4 · mycelial web** (current): the cell grows a slime-mold nervous system that farms food for it; Lite mode and touch controls for phones
+- [v4 · mycelial web](https://jameskeithharwood.com/sentinel-morphogen/v4/): the cell grows a slime-mold nervous system that farms food for it; Lite mode and touch controls for phones
+- **v5 · lineage** (current): cells divide and pass on mutated traits; tend a family of up to four
 
 ## Roadmap
 
 Ideas we are exploring next, roughly in order:
 
-- **Lineage:** when the cell is full of energy it divides; each daughter inherits its parent's palette and metabolism with small mutations, so you raise a family of cells over a session.
+- ~~**Lineage:** cells divide and inherit mutated traits~~ (shipped in v5). Next for it: a lineage tree you can open, and saving a favourite cell to come back to.
 - **WebGPU engine:** move the simulation to compute shaders (with a WebGL fallback for phones and older devices) to unlock particles that interact through shared grids.
 - **Jelly body:** an MLS-MPM soft-body simulation so the cell wobbles, ripples and sloshes when you poke it.
 - **Image digestion:** drop in a photo, it dissolves into shards, the cell eats it, and its spores slowly drift back to re-form the picture. Zoom in to move individual pixels.
