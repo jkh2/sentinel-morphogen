@@ -321,7 +321,7 @@ void main(){
         f.z += (uNetZ - p.z)*vein*2.2;
         if(dn < 0.03 && r2.x < uEatDig[nc].x*dt*2.5){ st = 1.0; cidf = float(nc); cid = nc; w = 0.0; v = -g*0.5; }
       }
-      f += -g*sd*0.8*cling + cross(g, normalize(vec3(0.2,1.0,0.1)))*1.0*cling*(seed-0.5);
+      f += -g*sd*1.15*cling + cross(g, normalize(vec3(0.2,1.0,0.1)))*1.3*cling*(seed-0.5);
     } else {
       w -= dt;
       f += g*exp(-abs(sd)*3.0)*1.4;
@@ -632,7 +632,7 @@ uniform sampler2D uPos, uVel;
 uniform int uSimW;
 uniform vec3 uCam;
 uniform float uTanH, uAspect, uResY, uSize, uTime;
-out vec3 vCol; out float vA; out float vDist; out vec3 vN; out vec3 vView; out vec3 vBary;
+out vec3 vCol; out float vA; out float vDist; out vec3 vN; out vec3 vView; out vec3 vBary; out float vPx;
 ${COMMON}
 mat3 rotAxis(vec3 a, float t){
   float s=sin(t), c=cos(t), oc=1.0-c;
@@ -655,6 +655,7 @@ void main(){
   vec3 local = vec3(cos(a), sin(a)*(0.5+h.y*0.7), 0.0);
   float px = 2.0*uTanH*z0/uResY;
   float sz = max(uSize*(0.45+seed*1.0), px*1.6);
+  vPx = sz/px;
   vec3 off = R*local*sz;
   if(corner==0 && st < 0.5) off += V.xyz*min(sp, 3.0)*0.007;   // motion stretch
   if(st > 0.5) off *= 0.6;
@@ -663,14 +664,14 @@ void main(){
   vN = R*vec3(0.0,0.0,1.0);
   vView = normalize(view);
   vBary = corner==0 ? vec3(1,0,0) : corner==1 ? vec3(0,1,0) : vec3(0,0,1);
-  vCol = pal(seed*0.38 + sp*0.11 + length(P.xyz)*0.16 + uTime*0.02) * (0.22 + sp*0.45 + 1.0*step(0.985,seed));
+  vCol = pal(seed*0.38 + sp*0.11 + length(P.xyz)*0.16 + uTime*0.02) * (0.24 + sp*0.5 + 1.6*step(0.98,seed));
   vA = smoothstep(0.0, 0.8, P.w) * smoothstep(0.3, 1.0, z0);
   if(st > 0.5){ vCol = mix(vCol, vec3(0.3,1.0,0.5), 0.6)*0.22; vA = 1.0; }
   vDist = length(c0);
 }`;
 const SHARD_FS = `#version 300 es
 precision highp float;
-in vec3 vCol; in float vA; in float vDist; in vec3 vN; in vec3 vView; in vec3 vBary;
+in vec3 vCol; in float vA; in float vDist; in vec3 vN; in vec3 vView; in vec3 vBary; in float vPx;
 uniform sampler2D uScene;
 uniform vec2 uRes;
 uniform float uIntensity;
@@ -687,7 +688,7 @@ void main(){
   float dif = 0.25 + 0.75*max(dot(n,L1),0.0);
   float mb = min(vBary.x, min(vBary.y, vBary.z));
   float edge = 1.0 - smoothstep(0.0, 0.16, mb);
-  float aa = smoothstep(0.0, fwidth(mb)*1.5, mb);
+  float aa = mix(1.0, smoothstep(0.0, fwidth(mb)*1.2, mb), smoothstep(3.0, 7.0, vPx));
   vec3 iri = 0.5+0.5*cos(6.28318*(vec3(0.0,0.33,0.67) + ndv*1.3));
   vec3 col = vCol*(dif*0.45 + fres*0.6 + edge*0.5) + spec*mix(vec3(1.0), vCol*1.6+iri*0.6, 0.7);
   float sceneT = texture(uScene, gl_FragCoord.xy/uRes).a;
@@ -932,6 +933,8 @@ void main(){
   vec3 b = a*0.5 + 0.25*(texture(uSrc, vUv-dir*0.5).rgb + texture(uSrc, vUv+dir*0.5).rgb);
   float lB = dot(b, LU);
   vec3 col = (lB < lMin || lB > lMax) ? a : b;
+  float peak = smoothstep(0.0, 0.08, lM - max(max(lNW,lNE), max(lSW,lSE)));   // a lone bright pixel is a particle, not an edge
+  col = mix(col, m, max(peak, 0.35));
   col += (hash(gl_FragCoord.xy + fract(uTime)*91.7)-0.5)*0.022;
   o = vec4(col, 1.0);
 }`;
@@ -1531,7 +1534,7 @@ function frame(now){
       gl.uniform1i(pr.u.uSimW, simW); gl.uniform3f(pr.u.uCam, 0, 0, camZ);
       gl.uniform1f(pr.u.uTanH, TAN_H); gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uResY, trailB.h);
       gl.uniform1f(pr.u.uSize, (shards ? 0.0085 : 0.0075)*Math.pow(65536/N, 0.3)); gl.uniform1f(pr.u.uTime, simTime);
-      gl.uniform2f(pr.u.uRes, trailB.w, trailB.h); gl.uniform1f(pr.u.uIntensity, (shards ? 0.16 : 0.8)*Math.pow(65536/N, 0.62));
+      gl.uniform2f(pr.u.uRes, trailB.w, trailB.h); gl.uniform1f(pr.u.uIntensity, (shards ? 0.19 : 0.95)*Math.pow(65536/N, 0.62));
       gl.uniform3fv(pr.u.uPal, palNow);
       gl.drawArrays(shards ? gl.TRIANGLES : gl.POINTS, 0, shards ? N*3 : N);
     }

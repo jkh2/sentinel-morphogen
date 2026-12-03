@@ -46,7 +46,7 @@ Everything is one `index.html`, no build step.
 
 - **The cell:** sphere-traced signed-distance fields every frame. The membrane is a glass shell (smooth-union lobes plus your hand blobs, gyroid ripples, thin-film iridescence, bioluminescent veins). Each ray refracts through it and marches the interior: opaque organs (beating heart with folded cristae, swirling nucleus, six sun-tracking chloroplasts) plus volumetric stomach acid and vessels with peristaltic pulses.
 - **Particles:** 65k to 1M particles simulated on the GPU (float textures, ping-pong, multiple render targets), each carrying a metabolic state: food, swallowed, energy in transit, spore. Food is drawn as tiny tumbling 3D triangles whose flat faces flash in the light; energy and spores are glowing points. Particle-state counts are read back asynchronously from the GPU to drive the cell's hunger, energy, growth and heartbeat.
-- **Anti-aliasing:** coverage-blended silhouettes in the ray tracer, jittered temporal supersampling of the ray-traced scene, analytic edge smoothing on every shard, and a final FXAA pass.
+- **Anti-aliasing:** coverage-blended silhouettes in the ray tracer, jittered temporal supersampling of the ray-traced scene, analytic edge smoothing on every shard, and a final FXAA pass that leaves lone bright pixels (particles) untouched so the swarm stays crisp.
 - **Post:** hue-drifting feedback trails, physically styled mip-chain bloom, hand-driven screen-space lensing, chromatic aberration, ACES tone mapping and grain.
 - **Mycelial web:** a physarum (slime-mold) agent simulation: each agent senses a trail field with three sensors, steers toward the strongest signal of trail and food scent, and deposits; the field diffuses and decays. Rendered on a plane behind the cell, so it is seen directly and refracted through the membrane, and it feeds back into the particle simulation as streaming currents.
 - **Hands:** MediaPipe Hand Landmarker (runs locally in your browser; camera frames never leave your device). Depth is estimated from apparent hand size.
@@ -63,7 +63,8 @@ The newest version is always the live one. Earlier versions are archived and sti
 - [v3 · metabolism](https://jameskeithharwood.com/sentinel-morphogen/v3/): the glass-bodied cell that eats, digests in your light and breathes out spores
 - [v3.1 · smooth & zoom](https://jameskeithharwood.com/sentinel-morphogen/v3-1/): anti-aliased edges throughout and a camera you can pull back or push in
 - [v4 · mycelial web](https://jameskeithharwood.com/sentinel-morphogen/v4/): the cell grows a slime-mold nervous system that farms food for it; Lite mode and touch controls for phones
-- **v5 · lineage** (current): cells divide and pass on mutated traits; tend a family of up to four
+- [v5 · lineage](https://jameskeithharwood.com/sentinel-morphogen/v5/): cells divide and pass on mutated traits; tend a family of up to four
+- **v5.1 · brilliance** (current): the particle swarm restored to full sparkle (anti-aliasing no longer blurs particles)
 
 ## Roadmap
 
