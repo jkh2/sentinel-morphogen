@@ -867,6 +867,44 @@ uniform vec4 uChan;
 out vec4 o;
 void main(){ o = uChan; }`;
 
+/* ---- goo: space as a viscous, springy displacement field that your hands push around ----
+   rg = displacement (uv), ba = velocity. Damped spring back to rest + viscous spreading. */
+const GOO_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uPrev;
+uniform vec2 uTexel;
+uniform float uDt, uAspect;
+uniform vec4 uGH[2];   // hand uv.xy, presence, radius
+uniform vec4 uGV[2];   // hand uv velocity.xy, open, fist
+uniform vec4 uGP[2];   // pinch
+out vec4 o;
+void main(){
+  vec4 c = texture(uPrev, vUv); vec2 D = c.xy, Vv = c.zw;
+  vec2 lap = texture(uPrev, vUv + vec2(uTexel.x,0)).xy + texture(uPrev, vUv - vec2(uTexel.x,0)).xy
+           + texture(uPrev, vUv + vec2(0,uTexel.y)).xy + texture(uPrev, vUv - vec2(0,uTexel.y)).xy - 4.0*D;
+  vec2 F = -1.7*D + lap*14.0;                       // a soft spring home + viscosity spreads the deformation
+  float give = 1.0 - smoothstep(0.025, 0.06, length(D));   // goo resists being stretched too far
+  vec2 H = vec2(0.0);
+  for(int h=0;h<2;h++){
+    float pres = uGH[h].z; if(pres < 0.01) continue;
+    vec2 d = vUv - uGH[h].xy; d.x *= uAspect;
+    float R = uGH[h].w, r2 = dot(d,d), w = exp(-r2/(R*R))*pres;
+    vec2 dir = d/(sqrt(r2) + 1e-4); dir.x /= uAspect;
+    H += uGV[h].xy*w*4.0;                           // drag space along with the moving hand
+    H += dir*w*uGV[h].z*1.1;                        // open palm inflates a bubble
+    H -= dir*w*uGV[h].w*1.2*smoothstep(0.0, R*0.6, sqrt(r2));   // fist sucks space in
+    H += vec2(-dir.y*uAspect, dir.x/uAspect)*w*uGP[h].x*1.3;      // pinch twists
+  }
+  F += H*give;
+  Vv += F*uDt;
+  Vv *= exp(-2.2*uDt);                              // just under critical damping: oozes back with a soft wobble
+  D += Vv*uDt;
+  float L = length(D); if(L > 0.14){ D *= 0.14/L; Vv *= 0.7; }
+  vec2 e = smoothstep(0.0, 0.04, vUv)*smoothstep(1.0, 0.96, vUv);
+  o = vec4(D*e.x*e.y, Vv);
+}`;
+
 /* ---- trail feedback: warp, decay, hue drift ---- */
 const TRAIL_FS = `#version 300 es
 precision highp float;
@@ -875,6 +913,8 @@ uniform sampler2D uPrev;
 uniform float uDecay, uTime, uHue, uAspect;
 uniform vec4 uLens[2];   // uv.xy, open, pinch
 uniform vec4 uLensP[2];  // presence, fist
+uniform sampler2D uGoo;
+uniform float uDt;
 out vec4 o;
 vec3 hueRot(vec3 c, float a){ const vec3 k=vec3(0.57735); float ca=cos(a); return c*ca + cross(k,c)*sin(a) + k*dot(k,c)*(1.0-ca); }
 void main(){
@@ -883,14 +923,7 @@ void main(){
   c = mat2(cos(a),-sin(a),sin(a),cos(a))*c*0.9965;
   c += 0.0011*vec2(sin(uv.y*9.0+uTime*0.7), cos(uv.x*9.0-uTime*0.6));
   uv = c+0.5;
-  for(int h=0;h<2;h++){
-    float pres = uLensP[h].x; if(pres < 0.01) continue;
-    vec2 d = uv-uLens[h].xy; d.x *= uAspect; float r2 = dot(d,d);
-    float s = (uLens[h].w*0.07 + uLensP[h].y*0.03)*pres*exp(-r2*30.0);
-    d = mat2(cos(s),-sin(s),sin(s),cos(s))*d;
-    d *= 1.0 + uLensP[h].y*pres*0.012*exp(-r2*12.0);
-    d.x /= uAspect; uv = uLens[h].xy + d;
-  }
+  uv -= texture(uGoo, uv).zw*uDt;                  // trails are carried by the goo's motion
   vec3 col = texture(uPrev, uv).rgb * uDecay;
   vec2 e = smoothstep(0.0, 0.02, uv) * smoothstep(1.0, 0.98, uv);
   col *= e.x*e.y;
@@ -937,24 +970,16 @@ in vec2 vUv;
 uniform sampler2D uScene, uTrail, uBloom;
 uniform vec4 uLens[2];
 uniform vec4 uLensP[2];
+uniform sampler2D uGoo;
 uniform float uAspect, uTime, uBloomK, uExposure;
 out vec4 o;
 vec3 src(vec2 uv){ return texture(uScene,uv).rgb + texture(uTrail,uv).rgb; }
 vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
 void main(){
-  vec2 uv = vUv; vec2 ca = vec2(0.0);
-  for(int h=0;h<2;h++){
-    float pres = uLensP[h].x; if(pres < 0.01) continue;
-    vec2 d = uv-uLens[h].xy; d.x *= uAspect; float r2 = dot(d,d);
-    float bub = uLens[h].z*pres*exp(-r2*11.0);          // open palm: refracting bubble
-    float fist = uLensP[h].y*pres*exp(-r2*16.0);        // fist: gravitational lens
-    float tw = uLens[h].w*pres*2.4*exp(-r2*40.0);       // pinch: twist
-    d *= 1.0 - 0.32*bub + 0.30*fist;
-    d = mat2(cos(tw),-sin(tw),sin(tw),cos(tw))*d;
-    ca += normalize(d+1e-5)*(bub*0.8 + fist + tw*0.25)*0.007;
-    d.x /= uAspect; uv = uLens[h].xy + d;
-  }
+  vec4 g = texture(uGoo, vUv);
+  vec2 uv = vUv - g.xy;                               // space bent by the goo
+  vec2 ca = g.xy*0.11 + g.zw*0.0012;                  // stretched goo splits the light a little
   vec2 rad = uv-0.5;
   ca += rad*dot(rad,rad)*0.018;
   vec3 col = vec3(src(uv+ca).r, src(uv).g, src(uv-ca).b);
@@ -1045,7 +1070,7 @@ const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
 const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
 
 const P = {
-  sim: program(SIM_FS), rm: program(RM_FS), part: program(PART_FS, PART_VS), shard: program(SHARD_FS, SHARD_VS), stat: program(STAT_FS, STAT_VS), fxaa: program(FXAA_FS), agent: program(AGENT_FS), netDiff: program(NETDIFF_FS), agentDep: program(DEP_FS, AGENTDEP_VS), foodDep: program(DEP_FS, FOODDEP_VS),
+  sim: program(SIM_FS), rm: program(RM_FS), part: program(PART_FS, PART_VS), shard: program(SHARD_FS, SHARD_VS), stat: program(STAT_FS, STAT_VS), fxaa: program(FXAA_FS), goo: program(GOO_FS), agent: program(AGENT_FS), netDiff: program(NETDIFF_FS), agentDep: program(DEP_FS, AGENTDEP_VS), foodDep: program(DEP_FS, FOODDEP_VS),
   trail: program(TRAIL_FS), down: program(DOWN_FS), up: program(UP_FS), fin: program(FINAL_FS),
 };
 
@@ -1060,7 +1085,7 @@ fitMap();
 let netRes = 512;
 let netOn = true, cloudOn = true;
 let partGain = 1; try{ partGain = clamp(parseFloat(localStorage.getItem('morphogen.partGain')) || 1, 0.3, 3); }catch(e){}
-let sceneT, scenePrev, histOK = false, ldrT, trailA, trailB, mips = [];
+let sceneT, scenePrev, histOK = false, ldrT, trailA, trailB, mips = [], gooA, gooB;
 let rmScale = Q.rm;
 function buildSim(){
   freeTarget(simA); freeTarget(simB);
@@ -1085,6 +1110,10 @@ function buildScreen(){
   canvas.width = Math.round(innerWidth*dpr); canvas.height = Math.round(innerHeight*dpr);
   freeTarget(trailA); freeTarget(trailB); mips.forEach(freeTarget); mips = [];
   freeTarget(ldrT); ldrT = target(canvas.width, canvas.height, 1, gl.RGBA8, gl.LINEAR);
+  freeTarget(gooA); freeTarget(gooB);
+  const gw = 200, gh = Math.max(64, Math.min(320, Math.round(gw*canvas.height/canvas.width)));
+  gooA = target(gw, gh); gooB = target(gw, gh);
+  [gooA, gooB].forEach(t=>{ bindTarget(t); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); });
   const tw = Math.max(16, Math.round(canvas.width*Q.p)), th = Math.max(16, Math.round(canvas.height*Q.p));
   trailA = target(tw, th); trailB = target(tw, th);
   [trailA, trailB].forEach(t=>{ bindTarget(t); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); });
@@ -1234,10 +1263,13 @@ function updateHands(dt){
     h.present += (targetPresence - h.present) * Math.min(1, dt*(live?7:3));
     if(!live && h.present < 0.02){ h.snap = true; h.prevPalm = null; if(h.src==='phantom' && !idle) h.src='none'; }
     if(!h.raw) return;
-    const a = h.snap ? 1 : Math.min(1, dt*22);
+    // one-euro filter: heavy smoothing when the hand moves slowly (kills camera jitter), light when it moves fast
+    const rawSpeed = h.snap ? 0 : V.dist(h.raw.palm, h.palm)/Math.max(dt, 1e-3);
+    const cutoff = 1.3 + 1.6*rawSpeed;
+    const a = h.snap ? 1 : 1 - Math.exp(-6.2832*cutoff*dt);
     h.palm = V.lerp(h.palm, h.raw.palm, a);
     h.tips = h.tips.map((t,k)=>V.lerp(t, h.raw.tips[k], a));
-    const g = Math.min(1, dt*12);
+    const g = Math.min(1, dt*7);
     h.pinch += (h.raw.pinch - h.pinch)*g; h.open += (h.raw.open - h.open)*g; h.fist += (h.raw.fist - h.fist)*g;
     h.pinchPos = V.lerp(h.tips[0], h.tips[1], 0.5);
     if(h.prevPalm && dt>0){ const v = V.mul(V.sub(h.palm, h.prevPalm), 1/dt); h.vel = V.lerp(h.vel, v, 0.35); }
@@ -1540,6 +1572,8 @@ function webPass(dt){
 /* ------------------------- uniform packs ------------------------- */
 const uTips = new Float32Array(40), uPalm = new Float32Array(8), uHVel = new Float32Array(8),
       uGest = new Float32Array(8), uPinch = new Float32Array(8), uLens = new Float32Array(8), uLensP = new Float32Array(8);
+const uGH = new Float32Array(8), uGV = new Float32Array(8), uGP = new Float32Array(8);
+const gooPrev = [null, null], gooVel = [[0,0],[0,0]];
 function packHands(){
   hands.forEach((h,i)=>{
     const pr = h.present;
@@ -1553,6 +1587,15 @@ function packHands(){
     const luv = h.pinch > 0.5 ? puv : uv;
     uLens.set([luv[0], luv[1], h.open, holding ? 0 : h.pinch], i*4);
     uLensP.set([pr, h.fist, 0, 0], i*4);
+    // goo: where the hand is on screen and how fast it moves there
+    if(gooPrev[i] && pr > 0.02 && lastDt > 0){
+      const vx = (luv[0] - gooPrev[i][0])/lastDt, vy = (luv[1] - gooPrev[i][1])/lastDt;
+      const k = Math.min(1, lastDt*14); gooVel[i][0] += (clamp(vx,-4,4) - gooVel[i][0])*k; gooVel[i][1] += (clamp(vy,-4,4) - gooVel[i][1])*k;
+    } else { gooVel[i][0] *= 0.8; gooVel[i][1] *= 0.8; }
+    gooPrev[i] = pr > 0.02 ? luv.slice() : null;
+    uGH.set([luv[0], luv[1], pr, 0.13], i*4);
+    uGV.set([gooVel[i][0], gooVel[i][1], h.open, h.fist], i*4);
+    uGP.set([holding ? 0 : h.pinch, 0, 0, 0], i*4);
   });
 }
 
@@ -1561,11 +1604,12 @@ const cellScr = new Float32Array(32);
 const boundsBuf = new Float32Array(40); let boundN = 0;
 const halton = (i, b)=>{ let f = 1, r = 0; while(i > 0){ f /= b; r += f*(i % b); i = Math.floor(i/b); } return r; };
 /* ------------------------- frame ------------------------- */
+let lastDt = 1/60;
 let last = performance.now(), frameNo = 0, fpsAcc = 0, fpsN = 0, slowT = 0, fastT = 0, hue = 0;
 function frame(now){
   const dt = Math.min(Math.max((now-last)/1000, 0), 1/30);
   const rawDt = (now-last)/1000; last = now; simTime += dt; frameNo++;
-  camZ += (camZT - camZ)*Math.min(1, dt*6);
+  camZ += (camZT - camZ)*Math.min(1, dt*6); lastDt = dt;
   trackHands(now);
   feedPointers();
   updateHands(dt); updateCells(dt); updateBio(dt); buildBlobs(); buildOrgans(); packHands(); updatePalette(dt); bioUi(dt);
@@ -1613,6 +1657,14 @@ function frame(now){
     bindTex(6, netA.texs[0], pr.u.uNet); gl.uniform1f(pr.u.uNetR, NET_R); gl.uniform1f(pr.u.uNetZ, NET_Z); gl.uniform1f(pr.u.uNetOn, netOn ? 1 : 0);
     tri(); [sceneT, scenePrev] = [scenePrev, sceneT]; histOK = true;
   }
+  // 2b. goo: space as a viscous field pushed by your hands
+  {
+    const pr = P.goo; gl.useProgram(pr.p); bindTarget(gooB); gl.disable(gl.BLEND);
+    bindTex(0, gooA.texs[0], pr.u.uPrev); gl.uniform2f(pr.u.uTexel, 1/gooA.w, 1/gooA.h);
+    gl.uniform1f(pr.u.uDt, Math.min(dt, 1/30)); gl.uniform1f(pr.u.uAspect, aspect);
+    gl.uniform4fv(pr.u.uGH, uGH); gl.uniform4fv(pr.u.uGV, uGV); gl.uniform4fv(pr.u.uGP, uGP);
+    tri(); [gooA, gooB] = [gooB, gooA];
+  }
   // 3. trail feedback
   hue += dt*0.12;
   {
@@ -1620,6 +1672,7 @@ function frame(now){
     bindTex(0, trailA.texs[0], pr.u.uPrev);
     gl.uniform1f(pr.u.uDecay, 0.8); gl.uniform1f(pr.u.uTime, simTime); gl.uniform1f(pr.u.uHue, dt*0.9);
     gl.uniform1f(pr.u.uAspect, aspect); gl.uniform4fv(pr.u.uLens, uLens); gl.uniform4fv(pr.u.uLensP, uLensP);
+    bindTex(4, gooA.texs[0], pr.u.uGoo); gl.uniform1f(pr.u.uDt, dt);
     tri();
   }
   // 4. particles (additive, depth-tested against the organism in-shader)
@@ -1663,7 +1716,7 @@ function frame(now){
   {
     const pr = P.fin; gl.useProgram(pr.p); bindTarget(ldrT);
     bindTex(0, sceneT.texs[0], pr.u.uScene); bindTex(1, trailA.texs[0], pr.u.uTrail); bindTex(2, mips[0].texs[0], pr.u.uBloom);
-    gl.uniform4fv(pr.u.uLens, uLens); gl.uniform4fv(pr.u.uLensP, uLensP);
+    gl.uniform4fv(pr.u.uLens, uLens); gl.uniform4fv(pr.u.uLensP, uLensP); bindTex(4, gooA.texs[0], pr.u.uGoo);
     gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uTime, simTime);
     gl.uniform1f(pr.u.uBloomK, 0.16); gl.uniform1f(pr.u.uExposure, 0.95);
     tri();
@@ -1781,7 +1834,7 @@ addEventListener('keydown', e=>{
 canvas.addEventListener('dblclick', ()=>{ if($('intro').classList.contains('gone')) setUi(true); });
 
 // debug / test hook
-window.__morpho = { warp(sec){ colonyT += sec; cells.forEach(c=>{ if(c) c.mature = Math.min(1, c.mature + sec/DIV_T); }); }, get colonyT(){ return colonyT; }, map:MAP, cloud(v){ cloudOn=v; }, hands, cells, grab, bio, divide(i=0){ startDivision(i); }, dbg, web(v){ netOn=v; }, zoom(z){ camZT=z; }, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
+window.__morpho = { gooProbe(u,v){ bindTarget(gooA); const px = new Float32Array(4); gl.readPixels(Math.floor(u*gooA.w), Math.floor(v*gooA.h), 1, 1, gl.RGBA, gl.FLOAT, px); return Array.from(px).map(x=>+x.toFixed(4)); }, get simTime(){ return simTime; }, warp(sec){ colonyT += sec; cells.forEach(c=>{ if(c) c.mature = Math.min(1, c.mature + sec/DIV_T); }); }, get colonyT(){ return colonyT; }, map:MAP, cloud(v){ cloudOn=v; }, hands, cells, grab, bio, divide(i=0){ startDivision(i); }, dbg, web(v){ netOn=v; }, zoom(z){ camZT=z; }, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
 
 camZ = camZT = fitZoom();
 requestAnimationFrame(t=>{ last=t; requestAnimationFrame(frame); });
