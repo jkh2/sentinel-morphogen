@@ -586,19 +586,30 @@ precision highp int;
 uniform sampler2D uPos, uVel;
 uniform int uSimW;
 uniform vec3 uCam;
-uniform float uTanH, uAspect, uResY, uSize, uTime;
-out vec3 vCol; out float vA; out float vDist;
+uniform float uTanH, uAspect, uResY, uSize, uTime, uCloud;
+out vec3 vCol; out float vA; out float vDist; out float vSoft;
 ${COMMON}
+vec3 hsv(float h, float s, float v){ vec3 k = clamp(abs(fract(h + vec3(0.0, 2.0/3.0, 1.0/3.0))*6.0 - 3.0) - 1.0, 0.0, 1.0); return v*mix(vec3(1.0), k, s); }
 void main(){
   ivec2 ij = ivec2(gl_VertexID % uSimW, gl_VertexID / uSimW);
   vec4 P = texelFetch(uPos, ij, 0), V = texelFetch(uVel, ij, 0);
   float st = floor(V.w), seed = fract(fract(V.w)*4.0);
   vec3 view = P.xyz - uCam;
   float z = -view.z;
-  if(st < 1.5 || z < 0.15){ gl_Position = vec4(2.0,2.0,2.0,1.0); gl_PointSize = 0.0; return; }
+  bool cloud = st < 0.5 && seed < 0.065*uCloud;          // plankton: a vivid, softly glowing cloud riding the currents
+  if((st < 1.5 && !cloud) || z < 0.15){ gl_Position = vec4(2.0,2.0,2.0,1.0); gl_PointSize = 0.0; return; }
   gl_Position = vec4(view.x/(uTanH*uAspect), view.y/uTanH, 0.0, z);
   float sp = length(V.xyz);
-  if(st < 2.5){
+  vSoft = 3.2;
+  if(cloud){
+    // hue by place: slowly turning spiral bands, so overlapping glows stay one colour instead of mixing to white
+    float hue = fract(length(P.xyz)*0.6 + dot(P.xyz/(length(P.xyz)+0.3), vec3(0.32,0.26,0.18)) + uTime*0.03 + seed*0.4);
+    float tw = 0.55 + 0.45*sin(uTime*(1.2 + seed*3.0) + seed*90.0);
+    gl_PointSize = clamp(uSize*uResY/z*(1.6 + seed*30.0), 1.5, 26.0);
+    vCol = mix(hsv(hue, 0.9, 1.0), pal(hue), 0.2) * (0.055 + 0.055*tw + sp*0.1);
+    vA = smoothstep(0.0, 1.5, P.w) * smoothstep(0.3, 1.0, z);
+    vSoft = 2.0;
+  } else if(st < 2.5){
     gl_PointSize = clamp(uSize*uResY/z*0.45, 1.0, 8.0);
     vCol = mix(vec3(1.0,0.72,0.32), pal(0.1 + seed*0.2), 0.25)*0.9;
     vA = 1.0;
@@ -611,14 +622,14 @@ void main(){
 }`;
 const PART_FS = `#version 300 es
 precision highp float;
-in vec3 vCol; in float vA; in float vDist;
+in vec3 vCol; in float vA; in float vDist; in float vSoft;
 uniform sampler2D uScene;
 uniform vec2 uRes;
 uniform float uIntensity;
 out vec4 o;
 void main(){
   vec2 c = gl_PointCoord*2.0-1.0; float r2 = dot(c,c); if(r2 > 1.0) discard;
-  float fall = exp(-r2*3.2);
+  float fall = exp(-r2*vSoft);
   float sceneT = texture(uScene, gl_FragCoord.xy/uRes).a;
   float occ = vDist > sceneT + 0.04 ? 0.16 : 1.0;
   o = vec4(vCol*fall*vA*occ*uIntensity, 1.0);
@@ -664,7 +675,8 @@ void main(){
   vN = R*vec3(0.0,0.0,1.0);
   vView = normalize(view);
   vBary = corner==0 ? vec3(1,0,0) : corner==1 ? vec3(0,1,0) : vec3(0,0,1);
-  vCol = pal(seed*0.38 + sp*0.11 + length(P.xyz)*0.16 + uTime*0.02) * (0.24 + sp*0.5 + 1.6*step(0.98,seed));
+  vCol = pal(seed*0.15 + sp*0.08 + length(P.xyz)*0.6 + dot(P.xyz/(length(P.xyz)+0.3), vec3(0.32,0.26,0.18)) + uTime*0.03) * (0.24 + sp*0.5 + 1.6*step(0.98,seed));
+  vCol = max(mix(vec3(dot(vCol, vec3(0.299,0.587,0.114))), vCol, 1.55), 0.0);
   vA = smoothstep(0.0, 0.8, P.w) * smoothstep(0.3, 1.0, z0);
   if(st > 0.5){ vCol = mix(vCol, vec3(0.3,1.0,0.5), 0.6)*0.22; vA = 1.0; }
   vDist = length(c0);
@@ -903,7 +915,12 @@ void main(){
   vec3 col = vec3(src(uv+ca).r, src(uv).g, src(uv-ca).b);
   vec3 bl = vec3(texture(uBloom,uv+ca*1.6).r, texture(uBloom,uv).g, texture(uBloom,uv-ca*1.6).b);
   col += bl*uBloomK;
-  col = aces(col*uExposure);
+  // tone-map luminance and keep hue, so dense bright regions stay coloured instead of washing to white
+  col *= uExposure;
+  float Lin = dot(col, vec3(0.2126,0.7152,0.0722));
+  vec3 hueKeep = col*(aces(vec3(Lin)).x/max(Lin, 1e-4));
+  col = mix(aces(col), clamp(hueKeep, 0.0, 1.0), 0.55);
+  col = max(mix(vec3(dot(col, vec3(0.2126,0.7152,0.0722))), col, 1.12), 0.0);
   col *= 1.0 - 0.55*dot(vUv-0.5, vUv-0.5);
   col = pow(col, vec3(1.0/2.2));
   o = vec4(col, 1.0);
@@ -992,7 +1009,8 @@ let simA, simB, simW = 0, simInit = true;
 let agA, agB, agW = 0, agInit = true, netA, netB;
 const NET_R = 2.7, NET_Z = -0.18;
 let netRes = 512;
-let netOn = true;
+let netOn = true, cloudOn = true;
+let partGain = 1; try{ partGain = clamp(parseFloat(localStorage.getItem('morphogen.partGain')) || 1, 0.3, 3); }catch(e){}
 let sceneT, scenePrev, histOK = false, ldrT, trailA, trailB, mips = [];
 let rmScale = Q.rm;
 function buildSim(){
@@ -1534,8 +1552,8 @@ function frame(now){
       gl.uniform1i(pr.u.uSimW, simW); gl.uniform3f(pr.u.uCam, 0, 0, camZ);
       gl.uniform1f(pr.u.uTanH, TAN_H); gl.uniform1f(pr.u.uAspect, aspect); gl.uniform1f(pr.u.uResY, trailB.h);
       gl.uniform1f(pr.u.uSize, (shards ? 0.0085 : 0.0075)*Math.pow(65536/N, 0.3)); gl.uniform1f(pr.u.uTime, simTime);
-      gl.uniform2f(pr.u.uRes, trailB.w, trailB.h); gl.uniform1f(pr.u.uIntensity, (shards ? 0.19 : 0.95)*Math.pow(65536/N, 0.62));
-      gl.uniform3fv(pr.u.uPal, palNow);
+      gl.uniform2f(pr.u.uRes, trailB.w, trailB.h); gl.uniform1f(pr.u.uIntensity, (shards ? 0.08 : 0.8)*Math.pow(65536/N, 0.62)*partGain);
+      gl.uniform3fv(pr.u.uPal, palNow); gl.uniform1f(pr.u.uCloud, cloudOn ? 1 : 0);
       gl.drawArrays(shards ? gl.TRIANGLES : gl.POINTS, 0, shards ? N*3 : N);
     }
     gl.disable(gl.BLEND);
@@ -1668,6 +1686,8 @@ addEventListener('keydown', e=>{
   else if(k==='+' || k==='=') zoomBy(1/1.25);
   else if(k==='-' || k==='_') zoomBy(1.25);
   else if(k==='0') camZT = fitZoom();
+  else if(k==='[' || k===']'){ partGain = clamp(partGain*(k===']' ? 1.15 : 1/1.15), 0.3, 3); try{ localStorage.setItem('morphogen.partGain', partGain); }catch(e){} toast('Particle brightness '+Math.round(partGain*100)+'%'); }
+  else if(k==='c'){ cloudOn = !cloudOn; toast('Plankton cloud · '+(cloudOn?'on':'off')); }
   else if(k==='n'){ netOn = !netOn; toast('Mycelial web · '+(netOn?'on':'off')); }
   else if(k==='g') $('bGhost').click();
   else if(k==='f') $('bFull').click();
@@ -1676,7 +1696,7 @@ addEventListener('keydown', e=>{
 canvas.addEventListener('dblclick', ()=>{ if($('intro').classList.contains('gone')) setUi(true); });
 
 // debug / test hook
-window.__morpho = { hands, cells, grab, bio, divide(i=0){ startDivision(i); }, dbg, web(v){ netOn=v; }, zoom(z){ camZT=z; }, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
+window.__morpho = { cloud(v){ cloudOn=v; }, hands, cells, grab, bio, divide(i=0){ startDivision(i); }, dbg, web(v){ netOn=v; }, zoom(z){ camZT=z; }, ingest, setQuality, lockRm(v){ rmLock=v; rmScale=v; buildScene(); }, get blobN(){return blobN;}, poke(){ lastInput = performance.now(); } };
 
 camZ = camZT = fitZoom();
 requestAnimationFrame(t=>{ last=t; requestAnimationFrame(frame); });
