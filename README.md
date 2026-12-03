@@ -1,6 +1,6 @@
 # Sentinel Morphogen
 
-**Feed, light and shape living cells with your bare hands. Watch them grow a nervous system, divide, and raise a family.**
+**Feed, light and shape living cells with your bare hands. Watch them grow a nervous system, divide, and spread into a colony across the whole map over about an hour.**
 
 A real-time, hand-tracked, raymarched creature with a glass body you can see inside. It eats drifting crystal shards, digests them only in the light of your open hand, pumps the energy through its vessels to a beating heart, and breathes out glowing spores that slowly turn back into food. A closed, living loop you can play with.
 
@@ -19,6 +19,8 @@ A real-time, hand-tracked, raymarched creature with a glass body you can see ins
 6. **The mycelial web:** hundreds of thousands of explorer agents sprout from the membrane, follow each other's trails and the scent of food, and grow a glowing slime-mold network around the cell. Food that drifts onto a strong vein rides it home, like nutrients streaming through mycelium. Sow food somewhere with a pinch and the web grows a road to it; move the cell and new roads grow from where you put it.
 
 7. **Lineage:** a cell full of energy divides. Its body pinches into an hourglass, its organs duplicate, and two daughters drift apart, each inheriting its parent's colour, metabolic rate and size with small mutations. Each cell has its own stomach, heart and energy, and food it swallows goes to its own stomach, so you tend a family. A cell left starving in the dark too long dissolves back into spores (the last one never does). The panel shows each living cell as a coloured dot and the generation count.
+
+8. **Spread:** everything you see zoomed all the way out is living space. Particles float freely across it, the web reaches further as the colony ages (new explorers also branch off existing veins), and cells migrate across the map, giving their relatives room. Each cell matures while it is well fed and lit (the Growth bar), grows as it matures and divides when mature: about 20 minutes per generation, the first division around minute 12, and a full colony in roughly an hour of good care. Neglected cells barely mature.
 
 Energy makes a cell grow, its veins glow, its heart race and its web flourish. Starve it of light and it dims and waits. The panel at the bottom left shows Light, Stomach, Energy and Metabolism live.
 
@@ -51,7 +53,7 @@ Everything is one `index.html`, no build step.
 - **Post:** hue-drifting feedback trails, physically styled mip-chain bloom, hand-driven screen-space lensing, chromatic aberration, ACES tone mapping and grain.
 - **Mycelial web:** a physarum (slime-mold) agent simulation: each agent senses a trail field with three sensors, steers toward the strongest signal of trail and food scent, and deposits; the field diffuses and decays. Rendered on a plane behind the cell, so it is seen directly and refracted through the membrane, and it feeds back into the particle simulation as streaming currents.
 - **Hands:** MediaPipe Hand Landmarker (runs locally in your browser; camera frames never leave your device). Depth is estimated from apparent hand size.
-- **Runs on phones and big GPUs alike:** the population cap follows the mode (2 cells on Lite, 3 on Low, 4 above). Five modes, from Lite (37k particles, for phones) through Low, Med and High to Ultra (1M particles, 410k web agents, 1024² web field). The starting mode is picked from the device, the ray-traced resolution adapts every second, and if a device still can't keep up it steps down a mode on its own. Tap the quality button to choose.
+- **Runs on phones and big GPUs alike:** the population cap follows the mode (2 cells on Lite, 3 on Low, 5 on Med, 6 on High, 8 on Ultra). Five modes, from Lite (37k particles, for phones) through Low, Med and High to Ultra (1M particles, 590k web agents, 2048² web field). The starting mode is picked from the device, the ray-traced resolution adapts every second, and if a device still can't keep up it steps down a mode on its own. Tap the quality button to choose.
 
 Requires WebGL2 with float render targets (any recent desktop browser and most modern phones). A desktop GPU is recommended for High and Ultra.
 
@@ -67,7 +69,8 @@ The newest version is always the live one. Earlier versions are archived and sti
 - [v5 · lineage](https://jameskeithharwood.com/sentinel-morphogen/v5/): cells divide and pass on mutated traits; tend a family of up to four
 - [v5.1 · brilliance](https://jameskeithharwood.com/sentinel-morphogen/v5-1/): the particle swarm restored to full sparkle (anti-aliasing no longer blurs particles)
 - [v5.2 · plankton colour](https://jameskeithharwood.com/sentinel-morphogen/v5-2/): a vivid glowing plankton cloud, colour arranged in slowly turning bands so the swarm reads as coloured streams instead of white, and colour-preserving tone mapping
-- **v5.3 · clear view** (current): no more fog: bloom lifts only bright things, particles passing in front of a cell fade so you see it clearly, distant particles recede with depth, shorter trails
+- [v5.3 · clear view](https://jameskeithharwood.com/sentinel-morphogen/v5-3/): no more fog: bloom lifts only bright things, particles passing in front of a cell fade so you see it clearly, distant particles recede with depth, shorter trails
+- **v6 · spread** (current): the whole zoomed-out view is living space; particles float freely; the web spreads map-wide; cells migrate; a colony of up to eight grows over about an hour
 
 ## Roadmap
 
